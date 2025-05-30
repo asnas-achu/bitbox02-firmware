@@ -23,55 +23,9 @@
 #include <keystore.h>
 #include <memory/memory.h>
 #include <rust/rust.h>
+#include <util.h>
+#include <workflow/confirm.h>
 #include <workflow/status.h>
-#include <workflow/verify_pub.h>
-
-#define ELECTRUM_WALLET_ENCRYPTION_KEYPATH_LEVEL_ONE (4541509 + BIP32_INITIAL_HARDENED_CHILD)
-#define ELECTRUM_WALLET_ENCRYPTION_KEYPATH_LEVEL_TWO (1112098098 + BIP32_INITIAL_HARDENED_CHILD)
-
-bool app_btc_xpub(
-    BTCCoin coin,
-    BTCPubRequest_XPubType xpub_type,
-    const uint32_t* keypath,
-    const size_t keypath_len,
-    char* out,
-    size_t out_len)
-{
-    const app_btc_coin_params_t* params = app_btc_params_get(coin);
-    if (params == NULL) {
-        return false;
-    }
-    if (!btc_common_is_valid_keypath_xpub(xpub_type, keypath, keypath_len, params->bip44_coin)) {
-        return false;
-    }
-
-    struct ext_key derived_xpub __attribute__((__cleanup__(keystore_zero_xkey))) = {0};
-    if (!keystore_get_xpub(keypath, keypath_len, &derived_xpub)) {
-        return false;
-    }
-    return btc_common_encode_xpub(&derived_xpub, xpub_type, out, out_len);
-}
-
-bool app_btc_electrum_encryption_key(
-    const uint32_t* keypath,
-    size_t keypath_len,
-    char* out,
-    size_t out_len)
-{
-    if (keypath_len != 2) {
-        return false;
-    }
-    if (keypath[0] != ELECTRUM_WALLET_ENCRYPTION_KEYPATH_LEVEL_ONE ||
-        keypath[1] != ELECTRUM_WALLET_ENCRYPTION_KEYPATH_LEVEL_TWO) {
-        return false;
-    }
-
-    struct ext_key derived_xpub __attribute__((__cleanup__(keystore_zero_xkey))) = {0};
-    if (!keystore_get_xpub(keypath, keypath_len, &derived_xpub)) {
-        return false;
-    }
-    return btc_common_encode_xpub(&derived_xpub, BTCPubRequest_XPubType_XPUB, out, out_len);
-}
 
 bool app_btc_address_simple(
     BTCCoin coin,
@@ -86,25 +40,26 @@ bool app_btc_address_simple(
         return false;
     }
     if (!btc_common_is_valid_keypath_address_simple(
-            script_type, keypath, keypath_len, params->bip44_coin)) {
-        return false;
-    }
-    struct ext_key derived_xpub __attribute__((__cleanup__(keystore_zero_xkey))) = {0};
-    if (!keystore_get_xpub(keypath, keypath_len, &derived_xpub)) {
+            script_type, keypath, keypath_len, params->bip44_coin, params->taproot_support)) {
         return false;
     }
 
-    uint8_t hash[32] = {0};
-    size_t hash_size_out = 0;
-    if (!btc_common_outputhash_from_pubkeyhash(
-            script_type, derived_xpub.hash160, hash, &hash_size_out)) {
+    uint8_t payload[32] = {0};
+    size_t payload_size_out = 0;
+    if (!btc_common_payload_at_keypath(
+            keypath, keypath_len, script_type, payload, &payload_size_out)) {
         return false;
     }
-    return btc_common_address_from_outputhash(
-        params, btc_common_determine_output_type(script_type), hash, hash_size_out, out, out_len);
+    return btc_common_address_from_payload(
+        params,
+        btc_common_determine_output_type(script_type),
+        payload,
+        payload_size_out,
+        out,
+        out_len);
 }
 
-app_btc_result_t app_btc_address_multisig_p2wsh(
+app_btc_result_t app_btc_address_multisig(
     BTCCoin coin,
     const BTCScriptConfig_Multisig* multisig,
     const uint32_t* keypath,
@@ -117,8 +72,8 @@ app_btc_result_t app_btc_address_multisig_p2wsh(
     if (params == NULL) {
         return APP_BTC_ERR_INVALID_INPUT;
     }
-    if (!btc_common_is_valid_keypath_address_multisig_p2wsh(
-            keypath, keypath_len, params->bip44_coin)) {
+    if (!btc_common_is_valid_keypath_address_multisig(
+            multisig->script_type, keypath, keypath_len, params->bip44_coin)) {
         return APP_BTC_ERR_INVALID_INPUT;
     }
 
@@ -127,33 +82,43 @@ app_btc_result_t app_btc_address_multisig_p2wsh(
     }
 
     // Confirm previously registered multisig.
-    uint8_t multisig_hash[SHA256_LEN] = {0};
-    if (!btc_common_multisig_hash(coin, multisig, keypath, keypath_len - 2, multisig_hash)) {
-        return APP_BTC_ERR_UNKNOWN;
-    }
     char multisig_registered_name[MEMORY_MULTISIG_NAME_MAX_LEN] = {0};
-    if (!memory_multisig_get_by_hash(multisig_hash, multisig_registered_name)) {
+    if (!btc_common_multisig_name(
+            coin, multisig, keypath, keypath_len - 2, multisig_registered_name)) {
         // Not previously registered -> fail.
         return APP_BTC_ERR_INVALID_INPUT;
     }
 
     const char* title = "Receive to";
-    if (!apps_btc_confirm_multisig(title, coin, multisig_registered_name, multisig, false)) {
+
+    if (!apps_btc_confirm_multisig_basic(title, params, multisig_registered_name, multisig)) {
         return APP_BTC_ERR_USER_ABORT;
     }
 
-    uint8_t hash[SHA256_LEN] = {0};
-    if (!btc_common_outputhash_from_multisig_p2wsh(multisig, keypath[4], keypath[5], hash)) {
+    uint8_t payload[SHA256_LEN] = {0};
+    size_t written = 0;
+    if (!btc_common_payload_from_multisig(
+            multisig, keypath[keypath_len - 2], keypath[keypath_len - 1], payload, &written)) {
         return APP_BTC_ERR_UNKNOWN;
     }
 
-    if (!btc_common_address_from_outputhash(
-            params, BTCOutputType_P2WSH, hash, sizeof(hash), out, out_len)) {
+    if (!btc_common_address_from_payload(
+            params,
+            btc_common_determine_output_type_multisig(multisig),
+            payload,
+            written,
+            out,
+            out_len)) {
         return APP_BTC_ERR_UNKNOWN;
     }
 
     if (display) {
-        if (!workflow_verify_pub(title, out)) {
+        const confirm_params_t confirm_params = {
+            .title = title,
+            .body = out,
+            .scrollable = true,
+        };
+        if (!workflow_confirm_blocking(&confirm_params)) {
             return APP_BTC_ERR_USER_ABORT;
         }
     }
@@ -192,13 +157,8 @@ bool app_btc_is_script_config_registered(
         return false;
     }
 
-    uint8_t hash[SHA256_LEN] = {0};
-    if (!btc_common_multisig_hash(
-            coin, &script_config->config.multisig, keypath, keypath_len, hash)) {
-        return false;
-    }
-
-    *is_registered = memory_multisig_get_by_hash(hash, NULL);
+    *is_registered =
+        btc_common_multisig_name(coin, &script_config->config.multisig, keypath, keypath_len, NULL);
 
     return true;
 }
@@ -208,7 +168,8 @@ app_btc_result_t app_btc_register_script_config(
     const BTCScriptConfig* script_config,
     const uint32_t* keypath,
     size_t keypath_len,
-    const char* name)
+    const char* name,
+    BTCRegisterScriptConfigRequest_XPubType xpub_type)
 {
     const app_btc_coin_params_t* params = app_btc_params_get(coin);
     if (params == NULL) {
@@ -220,6 +181,26 @@ app_btc_result_t app_btc_register_script_config(
         return APP_BTC_ERR_INVALID_INPUT;
     }
     const BTCScriptConfig_Multisig* multisig = &script_config->config.multisig;
+
+    // Name as entered by the user.
+    char entered_name[MEMORY_MULTISIG_NAME_MAX_LEN] = {0};
+    if (*name == '\0') {
+        const confirm_params_t confirm_params = {
+            .title = "Register",
+            .body = "Please name this\nmultisig account",
+            .accept_is_nextarrow = true,
+        };
+        if (!workflow_confirm_blocking(&confirm_params)) {
+            return APP_BTC_ERR_USER_ABORT;
+        }
+
+        // Empty name means we prompt the user to enter the name on the device.
+        if (!rust_workflow_trinary_input_name(
+                rust_util_cstr_mut(entered_name, sizeof(entered_name)))) {
+            return APP_BTC_ERR_USER_ABORT;
+        }
+        name = entered_name;
+    }
     if (!rust_util_validate_name(rust_util_cstr(name), MEMORY_MULTISIG_NAME_MAX_LEN - 1)) {
         return APP_BTC_ERR_INVALID_INPUT;
     }
@@ -228,12 +209,13 @@ app_btc_result_t app_btc_register_script_config(
         return APP_BTC_ERR_INVALID_INPUT;
     }
 
-    if (!apps_btc_confirm_multisig("Register", coin, name, multisig, true)) {
+    if (!apps_btc_confirm_multisig_extended(
+            "Register", params, name, multisig, xpub_type, keypath, keypath_len)) {
         return APP_BTC_ERR_USER_ABORT;
     }
 
     uint8_t hash[SHA256_LEN] = {0};
-    if (!btc_common_multisig_hash(coin, multisig, keypath, keypath_len, hash)) {
+    if (!btc_common_multisig_hash_sorted(coin, multisig, keypath, keypath_len, hash)) {
         return APP_BTC_ERR_UNKNOWN;
     }
     // This will rename the multisig config if it already exists.

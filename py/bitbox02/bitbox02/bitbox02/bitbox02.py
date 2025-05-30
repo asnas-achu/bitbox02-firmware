@@ -1,4 +1,5 @@
 # Copyright 2019 Shift Cryptosecurity AG
+# Copyright 2020 Shift Crypto AG
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -18,8 +19,10 @@ import os
 import sys
 import time
 from datetime import datetime
-from typing import Optional, List, Dict, Tuple, Any, Generator, Union
+from typing import Optional, List, Dict, Tuple, Any, Generator, Union, Sequence
 from typing_extensions import TypedDict
+
+import semver
 
 from bitbox02.communication import (
     BitBoxCommonAPI,
@@ -28,16 +31,23 @@ from bitbox02.communication import (
     ERR_DUPLICATE_ENTRY,
 )
 
+from .secp256k1 import antiklepto_host_commit, antiklepto_verify
+
 try:
     from bitbox02.communication.generated import hww_pb2 as hww
     from bitbox02.communication.generated import eth_pb2 as eth
     from bitbox02.communication.generated import btc_pb2 as btc
+    from bitbox02.communication.generated import cardano_pb2 as cardano
     from bitbox02.communication.generated import mnemonic_pb2 as mnemonic
     from bitbox02.communication.generated import bitbox02_system_pb2 as bitbox02_system
-    from bitbox02.communication.generated import random_number_pb2 as random_number
     from bitbox02.communication.generated import backup_commands_pb2 as backup
     from bitbox02.communication.generated import common_pb2 as common
     from bitbox02.communication.generated import keystore_pb2 as keystore
+    from bitbox02.communication.generated import antiklepto_pb2 as antiklepto
+
+    # pylint: disable=unused-import
+    # We export it in __init__.py
+    from bitbox02.communication.generated import system_pb2 as system
 except ModuleNotFoundError:
     print("Run `make py` to generate the protobuf messages")
     sys.exit()
@@ -58,34 +68,70 @@ class DuplicateEntryException(Exception):
     pass
 
 
+def is_taproot(script_config: btc.BTCScriptConfigWithKeypath) -> bool:
+    # pylint: disable=no-member
+    return (
+        script_config.script_config.WhichOneof("config") == "simple_type"
+        and script_config.script_config.simple_type == btc.BTCScriptConfig.P2TR
+    )
+
+
+def btc_sign_needs_prevtxs(script_configs: Sequence[btc.BTCScriptConfigWithKeypath]) -> bool:
+    """Returns True if the prev_tx field in BTCInputType needs to be
+    populated before calling btc_sign(). This is the case if there are
+    any non-taproot inputs in the transaction to be signed.
+    """
+    return not all(map(is_taproot, script_configs))
+
+
+class BTCPrevTxInputType(TypedDict):
+    prev_out_hash: bytes
+    prev_out_index: int
+    signature_script: bytes
+    sequence: int
+
+
+class BTCPrevTxOutputType(TypedDict):
+    value: int
+    pubkey_script: bytes
+
+
+class BTCPrevTxType(TypedDict):
+    version: int
+    locktime: int
+    inputs: Sequence[BTCPrevTxInputType]
+    outputs: Sequence[BTCPrevTxOutputType]
+
+
 class BTCInputType(TypedDict):
     prev_out_hash: bytes
     prev_out_index: int
     prev_out_value: int
     sequence: int
-    keypath: List[int]
+    keypath: Sequence[int]
+    script_config_index: int
+    # Must be the transaction referenced by prev_out_hash. Can be None if `btc_sign_needs_prevtxs()` returns False.
+    prev_tx: Optional[BTCPrevTxType]
 
 
 class BTCOutputInternal:
-    # pylint: disable=too-few-public-methods
     # TODO: Use NamedTuple, but not playing well with protobuf types.
 
-    def __init__(self, keypath: List[int], value: int):
+    def __init__(self, keypath: Sequence[int], value: int, script_config_index: int):
         """
         keypath: keypath to the change output.
         """
         self.keypath = keypath
         self.value = value
+        self.script_config_index = script_config_index
 
 
 class BTCOutputExternal:
-    # pylint: disable=too-few-public-methods
-
     # TODO: Use NamedTuple, but not playing well with protobuf types.
 
-    def __init__(self, output_type: btc.BTCOutputType, output_hash: bytes, value: int):
+    def __init__(self, output_type: "btc.BTCOutputType.V", output_payload: bytes, value: int):
         self.type = output_type
-        self.hash = output_hash
+        self.payload = output_payload
         self.value = value
 
 
@@ -97,26 +143,26 @@ class BitBox02(BitBoxCommonAPI):
 
     # pylint: disable=too-many-public-methods
 
-    def random_number(self) -> bytes:
-        # pylint: disable=no-member
-        request = hww.Request()
-        request.random_number.CopyFrom(random_number.RandomNumberRequest())
-        response = self._msg_query(request, expected_response="random_number")
-        return response.random_number.number
-
     def device_info(self) -> Dict[str, Any]:
+        """
+        Returns an object with device information, e.g. name, passphrase status, etc.
+        """
         # pylint: disable=no-member
         request = hww.Request()
         device_info_request = bitbox02_system.DeviceInfoRequest()
         request.device_info.CopyFrom(device_info_request)
         response = self._msg_query(request, expected_response="device_info")
-        return {
+        result = {
             "name": response.device_info.name,
             "version": response.device_info.version,
             "initialized": response.device_info.initialized,
             "mnemonic_passphrase_enabled": response.device_info.mnemonic_passphrase_enabled,
             "monotonic_increments_remaining": response.device_info.monotonic_increments_remaining,
         }
+        if self.version >= semver.VersionInfo(9, 6, 0):
+            result["securechip_model"] = response.device_info.securechip_model
+
+        return result
 
     def set_device_name(self, device_name: str) -> None:
         # pylint: disable=no-member
@@ -124,14 +170,18 @@ class BitBox02(BitBoxCommonAPI):
         request.device_name.name = device_name
         self._msg_query(request, expected_response="success")
 
-    def set_password(self) -> bool:
+    def set_password(self, entropy_size: int = 32) -> bool:
         """
         Returns True if the user entered the password correctly (passwords match).
-        Returns False otherwise.
+        Returns False otherwise. Entropy size determines the seed size in bytes; must be 16 or 32.
         """
+        assert entropy_size in (16, 32)
+        if entropy_size == 16:
+            self._require_atleast(semver.VersionInfo(9, 6, 0))
+
         # pylint: disable=no-member
         request = hww.Request()
-        request.set_password.entropy = os.urandom(32)
+        request.set_password.entropy = os.urandom(entropy_size)
         try:
             self._msg_query(request, expected_response="success")
         except Bitbox02Exception as err:
@@ -170,22 +220,16 @@ class BitBox02(BitBoxCommonAPI):
             utcdate = datetime.utcfromtimestamp(info.timestamp)
             yield (info.id, info.name, utcdate)
 
-    def restore_backup(self, backup_id: str) -> bool:
+    def restore_backup(self, backup_id: str) -> None:
         """
-        Sends a restore API call to the BitBox.
+        Sends a restore API call to the BitBox. Raises a Bitbox02Exception on failure.
         """
         # pylint: disable=no-member
         request = hww.Request()
         request.restore_backup.id = backup_id
         request.restore_backup.timestamp = int(time.time())
         request.restore_backup.timezone_offset = time.localtime().tm_gmtoff
-        try:
-            self._msg_query(request, expected_response="success")
-        except Bitbox02Exception as err:
-            if err.code == ERR_GENERIC:
-                return False
-            raise
-        return True
+        self._msg_query(request, expected_response="success")
 
     def check_backup(self, silent: bool = False) -> Optional[str]:
         """
@@ -205,21 +249,15 @@ class BitBox02(BitBoxCommonAPI):
             raise
         return response.check_backup.id
 
-    def show_mnemonic(self) -> bool:
+    def show_mnemonic(self) -> None:
         """
         Returns True if mnemonic was successfully shown and confirmed.
-        Returns False otherwise.
+        Raises a Bitbox02Exception on failure.
         """
         # pylint: disable=no-member
         request = hww.Request()
         request.show_mnemonic.CopyFrom(mnemonic.ShowMnemonicRequest())
-        try:
-            self._msg_query(request, expected_response="success")
-        except Bitbox02Exception as err:
-            if err.code == ERR_GENERIC:
-                return False
-            raise
-        return True
+        self._msg_query(request, expected_response="success")
 
     def _btc_msg_query(
         self, btc_request: btc.BTCRequest, expected_response: Optional[str] = None
@@ -244,9 +282,9 @@ class BitBox02(BitBoxCommonAPI):
 
     def btc_xpub(
         self,
-        keypath: List[int],
-        coin: btc.BTCCoin = btc.BTC,
-        xpub_type: btc.BTCPubRequest.XPubType = btc.BTCPubRequest.XPUB,
+        keypath: Sequence[int],
+        coin: "btc.BTCCoin.V" = btc.BTC,
+        xpub_type: "btc.BTCPubRequest.XPubType.V" = btc.BTCPubRequest.XPUB,
         display: bool = True,
     ) -> str:
         """
@@ -262,8 +300,8 @@ class BitBox02(BitBoxCommonAPI):
 
     def btc_address(
         self,
-        keypath: List[int],
-        coin: btc.BTCCoin = btc.BTC,
+        keypath: Sequence[int],
+        coin: "btc.BTCCoin.V" = btc.BTC,
         script_config: btc.BTCScriptConfig = btc.BTCScriptConfig(
             simple_type=btc.BTCScriptConfig.P2WPKH
         ),
@@ -283,7 +321,7 @@ class BitBox02(BitBoxCommonAPI):
         return self._msg_query(request).pub.pub
 
     def btc_is_script_config_registered(
-        self, coin: btc.BTCCoin, script_config: btc.BTCScriptConfig, keypath: List[int]
+        self, coin: "btc.BTCCoin.V", script_config: btc.BTCScriptConfig, keypath: Sequence[int]
     ) -> bool:
         """
         Returns True if the script config / account is already registered.
@@ -302,11 +340,23 @@ class BitBox02(BitBoxCommonAPI):
         ).is_script_config_registered.is_registered
 
     def btc_register_script_config(
-        self, coin: btc.BTCCoin, script_config: btc.BTCScriptConfig, keypath: List[int], name: str
+        self,
+        coin: "btc.BTCCoin.V",
+        script_config: btc.BTCScriptConfig,
+        keypath: Sequence[int],
+        name: str,
+        xpub_type: "btc.BTCRegisterScriptConfigRequest.XPubType.V" = btc.BTCRegisterScriptConfigRequest.XPubType.AUTO_ELECTRUM,
     ) -> None:
         """
         Raises Bitbox02Exception with ERR_USER_ABORT on user abort.
+        If name is the empty string, it will be prompted on the device.
         """
+        # pylint: disable=no-member,too-many-arguments
+
+        if name == "":
+            # prompt on device only available since v9.3.0
+            self._require_atleast(semver.VersionInfo(9, 3, 0))
+
         assert len(name) <= 30
 
         # pylint: disable=no-member
@@ -317,6 +367,7 @@ class BitBox02(BitBoxCommonAPI):
                     coin=coin, script_config=script_config, keypath=keypath
                 ),
                 name=name,
+                xpub_type=xpub_type,
             )
         )
         try:
@@ -332,37 +383,41 @@ class BitBox02(BitBoxCommonAPI):
     # pylint: disable=too-many-arguments
     def btc_sign(
         self,
-        coin: btc.BTCCoin,
-        script_config: btc.BTCScriptConfig,
-        keypath_account: List[int],
-        inputs: List[BTCInputType],
-        outputs: List[BTCOutputType],
+        coin: "btc.BTCCoin.V",
+        script_configs: Sequence[btc.BTCScriptConfigWithKeypath],
+        inputs: Sequence[BTCInputType],
+        outputs: Sequence[BTCOutputType],
         version: int = 1,
         locktime: int = 0,
-    ) -> List[Tuple[int, bytes]]:
+    ) -> Sequence[Tuple[int, bytes]]:
         """
         coin: the first element of all provided keypaths must match the coin:
         - BTC: 0 + HARDENED
         - Testnets: 1 + HARDENED
         - LTC: 2 + HARDENED
-        script_type: type of all inputs and change outputs. The first element of all provided
+        script_configs: types of all inputs and change outputs. The first element of all provided
         keypaths must match this type:
         - SCRIPT_P2PKH: 44 + HARDENED
         - SCRIPT_P2WPKH_P2SH: 49 + HARDENED
         - SCRIPT_P2WPKH: 84 + HARDENED
-        bip44_account: Starting at (0 + HARDENED), must be the third element of all provided
-        keypaths.
-        inputs: transaction inputs.
+        - SCRIPT_P2TR: 86 + HARDENED
+        inputs: transaction inputs. The previous transactions of the inputs need to be provided
+          if `btc_sign_needs_prevtxs()` returns True.
         outputs: transaction outputs. Can be an external output
         (BTCOutputExternal) or an internal output for change (BTCOutputInternal).
         version, locktime: reserved for future use.
         Returns: list of (input index, signature) tuples.
         Raises Bitbox02Exception with ERR_USER_ABORT on user abort.
         """
-        # pylint: disable=too-many-locals,no-member
+        # pylint: disable=no-member,too-many-branches,too-many-statements
 
         # Reserved for future use.
         assert version in (1, 2)
+
+        if any(map(is_taproot, script_configs)):
+            self._require_atleast(semver.VersionInfo(9, 10, 0))
+
+        supports_antiklepto = self.version >= semver.VersionInfo(9, 4, 0)
 
         sigs: List[Tuple[int, bytes]] = []
 
@@ -371,8 +426,7 @@ class BitBox02(BitBoxCommonAPI):
         request.btc_sign_init.CopyFrom(
             btc.BTCSignInitRequest(
                 coin=coin,
-                script_config=script_config,
-                keypath_account=keypath_account,
+                script_configs=script_configs,
                 version=version,
                 num_inputs=len(inputs),
                 num_outputs=len(outputs),
@@ -380,6 +434,8 @@ class BitBox02(BitBoxCommonAPI):
             )
         )
         next_response = self._msg_query(request, expected_response="btc_sign_next").btc_sign_next
+
+        is_inputs_pass2 = False
         while True:
             if next_response.type == btc.BTCSignNextResponse.INPUT:
                 input_index = next_response.index
@@ -393,13 +449,101 @@ class BitBox02(BitBoxCommonAPI):
                         prevOutValue=tx_input["prev_out_value"],
                         sequence=tx_input["sequence"],
                         keypath=tx_input["keypath"],
+                        script_config_index=tx_input["script_config_index"],
                     )
                 )
+
+                # Anti-Klepto protocol not supported yet for Schnorr signatures.
+                input_is_schnorr = is_taproot(script_configs[tx_input["script_config_index"]])
+                perform_antiklepto = (
+                    supports_antiklepto and is_inputs_pass2 and not input_is_schnorr
+                )
+
+                if perform_antiklepto:
+                    host_nonce = os.urandom(32)
+                    request.btc_sign_input.host_nonce_commitment.commitment = (
+                        antiklepto_host_commit(host_nonce)
+                    )
+
                 next_response = self._msg_query(
                     request, expected_response="btc_sign_next"
                 ).btc_sign_next
-                if next_response.has_signature:
+
+                if perform_antiklepto:
+                    assert next_response.type == btc.BTCSignNextResponse.HOST_NONCE
+                    assert next_response.HasField("anti_klepto_signer_commitment")
+                    signer_commitment = next_response.anti_klepto_signer_commitment.commitment
+
+                    btc_request = btc.BTCRequest()
+                    btc_request.antiklepto_signature.CopyFrom(
+                        antiklepto.AntiKleptoSignatureRequest(host_nonce=host_nonce)
+                    )
+                    next_response = self._btc_msg_query(
+                        btc_request, expected_response="sign_next"
+                    ).sign_next
+
+                    if self.debug:
+                        print(
+                            f"For input {input_index}, the host contributed the nonce {host_nonce.hex()}"
+                        )
+
+                    assert next_response.has_signature
+                    antiklepto_verify(host_nonce, signer_commitment, next_response.signature)
+
+                    if self.debug:
+                        print(f"Antiklepto nonce verification PASSED for input {input_index}")
+
+                if is_inputs_pass2:
+                    assert next_response.has_signature
                     sigs.append((input_index, next_response.signature))
+
+                if input_index == len(inputs) - 1:
+                    is_inputs_pass2 = True
+
+            elif next_response.type == btc.BTCSignNextResponse.PREVTX_INIT:
+                prevtx = inputs[next_response.index]["prev_tx"]
+                assert prevtx, "Previous transaction missing"
+                btc_request = btc.BTCRequest()
+                btc_request.prevtx_init.CopyFrom(
+                    btc.BTCPrevTxInitRequest(
+                        version=prevtx["version"],
+                        num_inputs=len(prevtx["inputs"]),
+                        num_outputs=len(prevtx["outputs"]),
+                        locktime=prevtx["locktime"],
+                    )
+                )
+                next_response = self._btc_msg_query(
+                    btc_request, expected_response="sign_next"
+                ).sign_next
+            elif next_response.type == btc.BTCSignNextResponse.PREVTX_INPUT:
+                prevtx = inputs[next_response.index]["prev_tx"]
+                assert prevtx, "Previous transaction missing"
+                prevtx_input = prevtx["inputs"][next_response.prev_index]
+                btc_request = btc.BTCRequest()
+                btc_request.prevtx_input.CopyFrom(
+                    btc.BTCPrevTxInputRequest(
+                        prev_out_hash=prevtx_input["prev_out_hash"],
+                        prev_out_index=prevtx_input["prev_out_index"],
+                        signature_script=prevtx_input["signature_script"],
+                        sequence=prevtx_input["sequence"],
+                    )
+                )
+                next_response = self._btc_msg_query(
+                    btc_request, expected_response="sign_next"
+                ).sign_next
+            elif next_response.type == btc.BTCSignNextResponse.PREVTX_OUTPUT:
+                prevtx = inputs[next_response.index]["prev_tx"]
+                assert prevtx, "Previous transaction missing"
+                prevtx_output = prevtx["outputs"][next_response.prev_index]
+                btc_request = btc.BTCRequest()
+                btc_request.prevtx_output.CopyFrom(
+                    btc.BTCPrevTxOutputRequest(
+                        value=prevtx_output["value"], pubkey_script=prevtx_output["pubkey_script"]
+                    )
+                )
+                next_response = self._btc_msg_query(
+                    btc_request, expected_response="sign_next"
+                ).sign_next
             elif next_response.type == btc.BTCSignNextResponse.OUTPUT:
                 output_index = next_response.index
                 tx_output = outputs[output_index]
@@ -408,7 +552,10 @@ class BitBox02(BitBoxCommonAPI):
                 if isinstance(tx_output, BTCOutputInternal):
                     request.btc_sign_output.CopyFrom(
                         btc.BTCSignOutputRequest(
-                            ours=True, value=tx_output.value, keypath=tx_output.keypath
+                            ours=True,
+                            value=tx_output.value,
+                            keypath=tx_output.keypath,
+                            script_config_index=tx_output.script_config_index,
                         )
                     )
                 elif isinstance(tx_output, BTCOutputExternal):
@@ -416,7 +563,7 @@ class BitBox02(BitBoxCommonAPI):
                         btc.BTCSignOutputRequest(
                             ours=False,
                             type=tx_output.type,
-                            hash=tx_output.hash,
+                            payload=tx_output.payload,
                             value=tx_output.value,
                         )
                     )
@@ -428,6 +575,59 @@ class BitBox02(BitBoxCommonAPI):
             else:
                 raise Exception("unexpected response")
         return sigs
+
+    def btc_sign_msg(
+        self, coin: "btc.BTCCoin.V", script_config: btc.BTCScriptConfigWithKeypath, msg: bytes
+    ) -> Tuple[bytes, int, bytes]:
+        """
+        Returns a 64 byte sig, the recoverable id, and a 65 byte signature containing
+        the recid, compatible with Electrum.
+        """
+        # pylint: disable=no-member
+
+        self._require_atleast(semver.VersionInfo(9, 2, 0))
+
+        request = btc.BTCRequest()
+        request.sign_message.CopyFrom(
+            btc.BTCSignMessageRequest(coin=coin, script_config=script_config, msg=msg)
+        )
+
+        supports_antiklepto = self.version >= semver.VersionInfo(9, 5, 0)
+        if supports_antiklepto:
+            host_nonce = os.urandom(32)
+
+            request.sign_message.host_nonce_commitment.commitment = antiklepto_host_commit(
+                host_nonce
+            )
+            signer_commitment = self._btc_msg_query(
+                request, expected_response="antiklepto_signer_commitment"
+            ).antiklepto_signer_commitment.commitment
+
+            request = btc.BTCRequest()
+            request.antiklepto_signature.CopyFrom(
+                antiklepto.AntiKleptoSignatureRequest(host_nonce=host_nonce)
+            )
+
+            signature = self._btc_msg_query(
+                request, expected_response="sign_message"
+            ).sign_message.signature
+            antiklepto_verify(host_nonce, signer_commitment, signature[:64])
+
+            if self.debug:
+                print("Antiklepto nonce verification PASSED")
+
+        else:
+            signature = self._btc_msg_query(
+                request, expected_response="sign_message"
+            ).sign_message.signature
+
+        sig, recid = signature[:64], signature[64]
+
+        # See https://github.com/spesmilo/electrum/blob/84dc181b6e7bb20e88ef6b98fb8925c5f645a765/electrum/ecc.py#L521-L523
+        compressed = 4  # BitBox02 uses only compressed pubkeys
+        electrum_sig65 = bytes([27 + compressed + recid]) + sig
+
+        return (sig, recid, electrum_sig65)
 
     def check_sdcard(self) -> bool:
         # pylint: disable=no-member
@@ -466,7 +666,7 @@ class BitBox02(BitBoxCommonAPI):
         response = self._msg_query(request, expected_response="fingerprint")
         return response.fingerprint.fingerprint
 
-    def electrum_encryption_key(self, keypath: List[int]) -> str:
+    def electrum_encryption_key(self, keypath: Sequence[int]) -> str:
         """
         This call fetches the xpub used for the electrum wallet encryption
         """
@@ -516,11 +716,21 @@ class BitBox02(BitBoxCommonAPI):
             )
         return eth_response
 
+    def _eth_coin(self, chain_id: int) -> "eth.ETHCoin.V":
+        """Returns the deprecated `coin` enum value for a given chain_id. Only ETH, Ropsten and Rinkeby are converted, as these were the only supported networks up to v9.10.0. With v9.10.0, the chain ID is passed directly, and the `coin` field is ignored."""
+        if self.version < semver.VersionInfo(9, 10, 0):
+            return {
+                1: eth.ETHCoin.ETH,
+                3: eth.ETHCoin.RopstenETH,
+                4: eth.ETHCoin.RinkebyETH,
+            }[chain_id]
+        return eth.ETHCoin.ETH
+
     def eth_pub(
         self,
-        keypath: List[int],
-        coin: eth.ETHCoin = eth.ETH,
-        output_type: eth.ETHPubRequest.OutputType = eth.ETHPubRequest.ADDRESS,
+        keypath: Sequence[int],
+        chain_id: int = 1,
+        output_type: "eth.ETHPubRequest.OutputType.V" = eth.ETHPubRequest.ADDRESS,
         display: bool = True,
         contract_address: bytes = b"",
     ) -> str:
@@ -532,7 +742,8 @@ class BitBox02(BitBoxCommonAPI):
         request = eth.ETHRequest()
         request.pub.CopyFrom(
             eth.ETHPubRequest(
-                coin=coin,
+                coin=self._eth_coin(chain_id),
+                chain_id=chain_id,
                 keypath=keypath,
                 output_type=output_type,
                 display=display,
@@ -541,9 +752,7 @@ class BitBox02(BitBoxCommonAPI):
         )
         return self._eth_msg_query(request, expected_response="pub").pub.pub
 
-    def eth_sign(
-        self, transaction: bytes, keypath: List[int], coin: eth.ETHCoin = eth.ETH
-    ) -> bytes:
+    def eth_sign(self, transaction: bytes, keypath: Sequence[int], chain_id: int = 1) -> bytes:
         """
         transaction should be given as a full rlp encoded eth transaction.
         """
@@ -552,7 +761,8 @@ class BitBox02(BitBoxCommonAPI):
         # pylint: disable=no-member
         request.sign.CopyFrom(
             eth.ETHSignRequest(
-                coin=coin,
+                coin=self._eth_coin(chain_id),
+                chain_id=chain_id,
                 keypath=keypath,
                 nonce=nonce,
                 gas_price=gas_price,
@@ -562,17 +772,76 @@ class BitBox02(BitBoxCommonAPI):
                 data=data,
             )
         )
+
+        supports_antiklepto = self.version >= semver.VersionInfo(9, 5, 0)
+        if supports_antiklepto:
+            host_nonce = os.urandom(32)
+
+            request.sign.host_nonce_commitment.commitment = antiklepto_host_commit(host_nonce)
+            signer_commitment = self._eth_msg_query(
+                request, expected_response="antiklepto_signer_commitment"
+            ).antiklepto_signer_commitment.commitment
+
+            request = eth.ETHRequest()
+            request.antiklepto_signature.CopyFrom(
+                antiklepto.AntiKleptoSignatureRequest(host_nonce=host_nonce)
+            )
+
+            signature = self._eth_msg_query(request, expected_response="sign").sign.signature
+            antiklepto_verify(host_nonce, signer_commitment, signature[:64])
+
+            if self.debug:
+                print("Antiklepto nonce verification PASSED")
+
+            return signature
+
         return self._eth_msg_query(request, expected_response="sign").sign.signature
 
-    def eth_sign_msg(self, msg: bytes, keypath: List[int], coin: eth.ETHCoin = eth.ETH) -> bytes:
+    def eth_sign_msg(self, msg: bytes, keypath: Sequence[int], chain_id: int = 1) -> bytes:
         """
         Signs message, the msg will be prefixed with "\x19Ethereum message\n" + len(msg) in the
-        hardware
+        hardware. 27 is added to the recID to denote an uncompressed pubkey.
         """
+
+        def format_as_uncompressed(sig: bytes) -> bytes:
+            # 27 is the magic constant to add to the recoverable ID to denote an uncompressed
+            # pubkey.
+            modified_signature = list(sig)
+            modified_signature[64] += 27
+            return bytes(modified_signature)
+
         request = eth.ETHRequest()
         # pylint: disable=no-member
-        request.sign_msg.CopyFrom(eth.ETHSignMessageRequest(coin=coin, keypath=keypath, msg=msg))
-        return self._eth_msg_query(request, expected_response="sign").sign.signature
+        request.sign_msg.CopyFrom(
+            eth.ETHSignMessageRequest(
+                coin=self._eth_coin(chain_id), chain_id=chain_id, keypath=keypath, msg=msg
+            )
+        )
+
+        supports_antiklepto = self.version >= semver.VersionInfo(9, 5, 0)
+        if supports_antiklepto:
+            host_nonce = os.urandom(32)
+
+            request.sign_msg.host_nonce_commitment.commitment = antiklepto_host_commit(host_nonce)
+            signer_commitment = self._eth_msg_query(
+                request, expected_response="antiklepto_signer_commitment"
+            ).antiklepto_signer_commitment.commitment
+
+            request = eth.ETHRequest()
+            request.antiklepto_signature.CopyFrom(
+                antiklepto.AntiKleptoSignatureRequest(host_nonce=host_nonce)
+            )
+
+            signature = self._eth_msg_query(request, expected_response="sign").sign.signature
+            antiklepto_verify(host_nonce, signer_commitment, signature[:64])
+
+            if self.debug:
+                print("Antiklepto nonce verification PASSED")
+
+            return format_as_uncompressed(signature)
+
+        signature = self._eth_msg_query(request, expected_response="sign").sign.signature
+        return format_as_uncompressed(signature)
 
     def reset(self) -> bool:
         """
@@ -592,9 +861,9 @@ class BitBox02(BitBoxCommonAPI):
             raise
         return True
 
-    def restore_from_mnemonic(self) -> bool:
+    def restore_from_mnemonic(self) -> None:
         """
-        Restore from mnemonic. Returns True on success, False on failure or user abort.
+        Restore from mnemonic. Raises a Bitbox02Exception on failure.
         """
         request = hww.Request()
         # pylint: disable=no-member
@@ -603,10 +872,47 @@ class BitBox02(BitBoxCommonAPI):
                 timestamp=int(time.time()), timezone_offset=time.localtime().tm_gmtoff
             )
         )
-        try:
-            self._msg_query(request)
-        except Bitbox02Exception as err:
-            if err.code == ERR_GENERIC:
-                return False
-            raise
-        return True
+        self._msg_query(request)
+
+    def _cardano_msg_query(
+        self, cardano_request: cardano.CardanoRequest, expected_response: Optional[str] = None
+    ) -> cardano.CardanoResponse:
+        """
+        Same as _msg_query, but one nesting deeper for cardano messages.
+        """
+        # pylint: disable=no-member
+        request = hww.Request()
+        request.cardano.CopyFrom(cardano_request)
+        cardano_response = self._msg_query(request, expected_response="cardano").cardano
+        if (
+            expected_response is not None
+            and cardano_response.WhichOneof("response") != expected_response
+        ):
+            raise Exception(
+                "Unexpected response: {}, expected: {}".format(
+                    cardano_response.WhichOneof("response"), expected_response
+                )
+            )
+        return cardano_response
+
+    def cardano_xpubs(self, keypaths: Sequence[Sequence[int]]) -> Sequence[bytes]:
+        request = cardano.CardanoRequest(
+            xpubs=cardano.CardanoXpubsRequest(
+                keypaths=[common.Keypath(keypath=keypath) for keypath in keypaths]
+            )
+        )
+        return self._cardano_msg_query(request, expected_response="xpubs").xpubs.xpubs
+
+    def cardano_address(self, address: cardano.CardanoAddressRequest) -> str:
+        # pylint: disable=no-member
+
+        request = cardano.CardanoRequest(address=address)
+        return self._cardano_msg_query(request, expected_response="pub").pub.pub
+
+    def cardano_sign_transaction(
+        self, transaction: cardano.CardanoSignTransactionRequest
+    ) -> cardano.CardanoSignTransactionResponse:
+        request = cardano.CardanoRequest(sign_transaction=transaction)
+        return self._cardano_msg_query(
+            request, expected_response="sign_transaction"
+        ).sign_transaction

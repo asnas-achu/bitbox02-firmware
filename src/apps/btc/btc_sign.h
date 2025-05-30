@@ -15,32 +15,47 @@
 #ifndef _APPS_BTC_SIGN_H
 #define _APPS_BTC_SIGN_H
 
+#include "btc.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
 #include <compiler_util.h>
+#include <util.h>
+#include <workflow/confirm.h>
 
 #include <hww.pb.h>
 
-typedef enum {
-    APP_BTC_SIGN_OK,
-    APP_BTC_SIGN_ERR_UNKNOWN,
-    APP_BTC_SIGN_ERR_INVALID_INPUT,
-    APP_BTC_SIGN_ERR_USER_ABORT,
-    APP_BTC_SIGN_ERR_STATE,
-} app_btc_sign_error_t;
+USE_RESULT app_btc_result_t app_btc_sign_init(const BTCSignInitRequest* request);
 
-USE_RESULT app_btc_sign_error_t
-app_btc_sign_init(const BTCSignInitRequest* request, BTCSignNextResponse* next_out);
+USE_RESULT app_btc_result_t app_btc_sign_sighash_script(
+    const BTCSignInputRequest* request,
+    // at least MAX_PK_SCRIPT_SIZE + MAX_VARINT_SIZE bytes
+    uint8_t* sighash_script,
+    // in: size of the sighash_script buffer. out: resulting size of sighash_script.
+    size_t* sighash_script_size);
 
-USE_RESULT app_btc_sign_error_t
-app_btc_sign_input(const BTCSignInputRequest* request, BTCSignNextResponse* next_out);
+USE_RESULT app_btc_result_t app_btc_sign_payload_at_keypath(
+    const uint32_t* keypath,
+    size_t keypath_len,
+    const BTCScriptConfigWithKeypath* script_config_account,
+    uint8_t* payload_bytes,
+    size_t* payload_size);
 
-USE_RESULT app_btc_sign_error_t
-app_btc_sign_output(const BTCSignOutputRequest* request, BTCSignNextResponse* next_out);
+USE_RESULT app_btc_result_t app_btc_sign_init_wrapper(in_buffer_t request_buf);
+USE_RESULT app_btc_result_t app_btc_sign_payload_at_keypath_wrapper(
+    in_buffer_t requet_buf,
+    const uint32_t* keypath,
+    size_t keypath_len,
+    uint8_t* payload_bytes,
+    size_t* payload_size);
+USE_RESULT app_btc_result_t app_btc_sign_sighash_script_wrapper(
+    in_buffer_t request_buf,
+    // at least MAX_PK_SCRIPT_SIZE + MAX_VARINT_SIZE bytes
+    uint8_t* sighash_script,
+    // in: size of the sighash_script buffer. out: resulting size of sighash_script.
+    size_t* sighash_script_size);
 
-#ifdef TESTING
-void tst_app_btc_reset(void);
-#endif
+void app_btc_sign_reset(void);
 
 #endif

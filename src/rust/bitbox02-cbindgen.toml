@@ -21,10 +21,7 @@ include_version = true
 header = '''
 #include "platform/platform_config.h"
 #include "util.h"
-#if defined(RUST_BITBOX_BASE)
-#include "commander/commander.h"
-#include "bitboxbase.pb.h"
-#endif
+#include <ui/components/confirm.h>
 
 #if APP_ETH == 1
 #define RUST_APP_ETHEREUM
@@ -51,6 +48,4 @@ exclude = [
 ]
 
 [defines]
-"feature=platform-bitboxbase" = "RUST_BITBOX_BASE"
-"feature=platform-bitbox02" = "RUST_BITBOX02"
 "feature=app-ethereum" = "RUST_APP_ETHEREUM"

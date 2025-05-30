@@ -1,4 +1,5 @@
 # Copyright 2019 Shift Cryptosecurity AG
+# Copyright 2020 Shift Crypto AG
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -32,19 +33,6 @@ RUN mkdir ~/Downloads &&\
     tar -xjvf gcc.tar.bz2 &&\
     rm -f gcc.tar.bz2 &&\
     cd ~/Downloads && rsync -a gcc-arm-none-eabi-8-2018-q4-major/ /usr/local/
-
-# Install nanopb
-RUN cd ~/Downloads &&\
-    wget https://jpa.kapsi.fi/nanopb/download/nanopb-0.3.9.2-linux-x86.tar.gz &&\
-    echo "00624f2834066ab31613dd2bb53b258a3b81cd83554df4a7cf49725c5cf34c46 nanopb-0.3.9.2-linux-x86.tar.gz" | sha256sum -c &&\
-    tar -xvzf nanopb-0.3.9.2-linux-x86.tar.gz &&\
-    rm -f nanopb-0.3.9.2-linux-x86.tar.gz &&\
-    mv ~/Downloads/nanopb-0.3.9.2-linux-x86/generator-bin/protoc* /usr/local/bin/ &&\
-    mv ~/Downloads/nanopb-0.3.9.2-linux-x86/generator-bin/nanopb_generator /usr/local/bin/ &&\
-    mv ~/Downloads/nanopb-0.3.9.2-linux-x86/generator-bin/libpython*so* /usr/local/bin/ &&\
-    mv ~/Downloads/nanopb-0.3.9.2-linux-x86/generator-bin/*so* /usr/local/lib/ &&\
-    mv ~/Downloads/nanopb-0.3.9.2-linux-x86/generator-bin/include/* /usr/local/include/ &&\
-    mv ~/Downloads/nanopb-0.3.9.2-linux-x86/generator/proto/google/ /usr/local/include/
 
 # Tools for building
 RUN apt-get update && apt-get install -y \
@@ -95,20 +83,23 @@ RUN python3 -m pip install --upgrade --requirement /tmp/requirements.txt
 RUN rm /tmp/requirements.txt
 
 # Python modules for CI
-# TODO: This emits a warning about astroid that is safe to ignore?
-#       https://github.com/PyCQA/astroid/issues/699
 RUN python3 -m pip install --upgrade \
-    pylint==2.4.1 \
-    pylint-protobuf==0.11 \
-    black==19.3b0 \
-    mypy==0.720 \
-    mypy-protobuf==1.13
+    pylint==2.13.9 \
+    pylint-protobuf==0.20.2 \
+    black==22.3.0 \
+    mypy==0.960 \
+    mypy-protobuf==3.2.0
 
 # Python modules for packaging
 RUN python3 -m pip install --upgrade \
     setuptools==41.2.0 \
     wheel==0.33.6 \
     twine==1.15.0
+
+# For protoc
+RUN apt-get update && apt-get install -y protobuf-compiler
+# Make Python3 the default, so tools/nanopb/generator/*.py run with Python3.
+RUN update-alternatives --install /usr/bin/python python /usr/bin/python3 1
 
 # Developer tools
 RUN apt-get update && apt-get install -y \
@@ -121,9 +112,7 @@ ENV GOPATH /opt/go
 ENV GOROOT /opt/go_dist/go
 ENV PATH $GOROOT/bin:$GOPATH/bin:$PATH
 RUN mkdir -p /opt/go_dist && \
-    curl https://dl.google.com/go/go1.11.linux-amd64.tar.gz | tar -xz -C /opt/go_dist
-
-RUN go get -v -u github.com/pseudomuto/protoc-gen-doc/cmd/protoc-gen-doc
+    curl https://dl.google.com/go/go1.14.4.linux-amd64.tar.gz | tar -xz -C /opt/go_dist
 
 # Install lcov from release (the one from the repos is too old).
 RUN cd /opt && wget https://github.com/linux-test-project/lcov/releases/download/v1.14/lcov-1.14.tar.gz && tar -xf lcov-1.14.tar.gz
@@ -132,13 +121,17 @@ ENV PATH /opt/lcov-1.14/bin:$PATH
 # Install rust compiler
 ENV PATH /opt/cargo/bin:$PATH
 ENV RUSTUP_HOME=/opt/rustup
-COPY rust-toolchain /tmp/rust-toolchain
+COPY src/rust/rust-toolchain /tmp/rust-toolchain
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | CARGO_HOME=/opt/cargo sh -s -- --default-toolchain $(cat /tmp/rust-toolchain | tr -d '\r\n\t') -y
 RUN rustup target add thumbv7em-none-eabi
 RUN rustup component add rustfmt
 RUN rustup component add clippy
-RUN CARGO_HOME=/opt/cargo cargo install cbindgen --version 0.13.1
-RUN CARGO_HOME=/opt/cargo cargo install bindgen --version 0.53.2
+RUN rustup component add rust-src
+RUN CARGO_HOME=/opt/cargo cargo install cbindgen --version 0.23.0
+RUN CARGO_HOME=/opt/cargo cargo install bindgen --version 0.59.2
+
+COPY tools/prost-build prost-build
+RUN CARGO_HOME=/opt/cargo cargo install --path prost-build --locked
 
 # Clean temporary files to reduce image size
 RUN rm -rf /var/lib/apt/lists/*

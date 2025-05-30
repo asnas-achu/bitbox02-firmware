@@ -24,7 +24,6 @@ set(DBB-FILTERED-SOURCES
   ${DBB-FIRMWARE-PROTOBUF-SOURCES}
   ${FIRMWARE-U2F-SOURCES}
   ${DBB-FIRMWARE-USB-SOURCES}
-  ${DBB-FIRMWARE-USART-SOURCES}
   )
 
 set(IGNORE_SOURCES
@@ -45,11 +44,23 @@ message("FILTERED SOURCES: ${DBB-FILTERED-SOURCES}")
 set(CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/tools/nanopb/extra)
 find_package(Nanopb REQUIRED)
 
-add_library(rust_c STATIC IMPORTED)
-set_property(TARGET rust_c PROPERTY IMPORTED_LOCATION ${CMAKE_ARCHIVE_OUTPUT_DIRECTORY}/libc-unit-tests_rust_c.a)
-
-add_library(bitbox
+add_library(sd-mock
   STATIC
+  framework/mock_diskio.c
+)
+target_include_directories(
+  sd-mock
+  PUBLIC
+  $<TARGET_PROPERTY:fatfs,INTERFACE_INCLUDE_DIRECTORIES>
+)
+
+
+# We create a CMake "object library" to track all the compiled sources so that
+# they can be reused between a normal library and the manually crafted "merged"
+# library.
+# See https://cmake.org/cmake/help/v3.10/command/add_library.html#object-libraries
+add_library(bitbox_objects
+  OBJECT
   ${DBB-FILTERED-SOURCES}
   ${CTAES-SOURCES}
   ${ETHEREUM-SOURCES}
@@ -60,16 +71,54 @@ add_library(bitbox
   framework/mock_qtouch.c
   framework/mock_gestures.c
   framework/mock_component.c
-  framework/mock_ff.c
-  framework/mock_sd.c
   framework/mock_smarteeprom.c
   framework/mock_securechip.c
-  framework/mock_leds.c
   framework/mock_delay.c
-  framework/mock_bitboxbase.c
-  framework/mock_workflow.c
-  framework/workflows/workflow_status.c
   framework/btc_util.c
+)
+
+add_library(bitbox
+  STATIC
+  $<TARGET_OBJECTS:bitbox_objects>
+)
+
+# Here we create the "merged" library, which starts with the c-lib created by
+# cargo in the "bitbox02-rust-c" project. That project produces a c-lib without
+# mangled symbols so that it is easier to use from C. We then extend that
+# library with all the object files declared in "bitbox_objects", all the code
+# we want to be able to call from tests.
+# By linking to "bitbox_merged" in the rust unit tests we get access to all our
+# code. (That linkage is done by cargo using a "build.rs" script in the
+# bitbox02 rust project.)
+add_custom_command(
+  OUTPUT ${CMAKE_ARCHIVE_OUTPUT_DIRECTORY}/libbitbox_merged.a
+  DEPENDS c-unit-tests_rust_c bitbox_objects $<TARGET_OBJECTS:bitbox_objects>
+  COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_PROPERTY:c-unit-tests_rust_c,IMPORTED_LOCATION> ${CMAKE_ARCHIVE_OUTPUT_DIRECTORY}/libbitbox_merged.a
+  COMMAND ar q ${CMAKE_ARCHIVE_OUTPUT_DIRECTORY}/libbitbox_merged.a $<TARGET_OBJECTS:bitbox_objects>
+  VERBATIM
+  COMMAND_EXPAND_LISTS
+)
+
+add_custom_target(bitbox_merged DEPENDS ${CMAKE_ARCHIVE_OUTPUT_DIRECTORY}/libbitbox_merged.a)
+
+target_include_directories(
+  bitbox_objects
+  SYSTEM PUBLIC
+  ${SYSTEMINCLUDES}
+  ${CMAKE_SOURCE_DIR}/external
+  ${CMAKE_SOURCE_DIR}/external/ctaes
+  ${CMAKE_SOURCE_DIR}/external/fatfs/source
+  $<TARGET_PROPERTY:wallycore,INTERFACE_INCLUDE_DIRECTORIES>
+  $<TARGET_PROPERTY:secp256k1,INTERFACE_INCLUDE_DIRECTORIES>
+  $<TARGET_PROPERTY:fatfs,INTERFACE_INCLUDE_DIRECTORIES>
+)
+target_include_directories(
+  bitbox_objects
+  PUBLIC
+  ${INCLUDES}
+  ${CMAKE_CURRENT_SOURCE_DIR}/framework/includes
+  ${CMAKE_CURRENT_SOURCE_DIR}
+  ${CMAKE_BINARY_DIR}/src
 )
 
 target_include_directories(
@@ -78,7 +127,12 @@ target_include_directories(
   ${SYSTEMINCLUDES}
   ${CMAKE_SOURCE_DIR}/external
   ${CMAKE_SOURCE_DIR}/external/ctaes
+  ${CMAKE_SOURCE_DIR}/external/fatfs/source
+  $<TARGET_PROPERTY:wallycore,INTERFACE_INCLUDE_DIRECTORIES>
+  $<TARGET_PROPERTY:secp256k1,INTERFACE_INCLUDE_DIRECTORIES>
+  $<TARGET_PROPERTY:fatfs,INTERFACE_INCLUDE_DIRECTORIES>
 )
+
 target_include_directories(
   bitbox
   PUBLIC
@@ -88,44 +142,57 @@ target_include_directories(
   ${CMAKE_BINARY_DIR}/src
 )
 
-add_dependencies(bitbox c-unit-tests-rust)
-target_link_libraries(bitbox PRIVATE ${LIBBITBOX02_RUST})
-# target_link_libraries(${LIBBITBOX02_RUST} PRIVATE bitbox)
+add_dependencies(bitbox_objects
+  rust-cbindgen
+  wallycore
+  secp256k1
+  base32
+  ctaes
+  fatfs
+  sd-mock
+)
+target_link_libraries(bitbox PRIVATE ${LIBBITBOX02_RUST} "-lm")
 
 set_source_files_properties(
   ${DBB-FIRMWARE-PROTOBUF-SOURCES}
   PROPERTIES GENERATED TRUE
 )
-target_include_directories(bitbox SYSTEM PUBLIC ${NANOPB_INCLUDE_DIRS})
-target_include_directories(bitbox PRIVATE ${CMAKE_SOURCE_DIR}/external/FatFs/source)
-target_compile_definitions(bitbox PUBLIC "PB_NO_PACKED_STRUCTS=1" "PB_FIELD_16BIT=1")
-target_compile_definitions(bitbox PUBLIC "PRODUCT_BITBOX_MULTI=1" "APP_BTC=1" "APP_LTC=1" "APP_U2F=1" "APP_ETH=1")
-add_dependencies(bitbox generate-protobufs)
+target_include_directories(bitbox_objects SYSTEM PUBLIC ${NANOPB_INCLUDE_DIRS})
+target_compile_definitions(bitbox_objects PUBLIC "PB_NO_PACKED_STRUCTS=1" "PB_FIELD_16BIT=1")
+target_compile_definitions(bitbox_objects PUBLIC "PRODUCT_BITBOX_MULTI=1" "APP_BTC=1" "APP_LTC=1" "APP_U2F=1" "APP_ETH=1")
+target_compile_definitions(bitbox_objects PUBLIC TESTING)
+add_dependencies(bitbox_objects generate-protobufs)
 
 # Since wallycore is an external projects we need to specify the dependency
-add_dependencies(bitbox libwally-core)
+add_dependencies(bitbox_objects libwally-core)
 
+target_include_directories(bitbox SYSTEM PUBLIC ${NANOPB_INCLUDE_DIRS})
+target_compile_definitions(bitbox PUBLIC "PB_NO_PACKED_STRUCTS=1" "PB_FIELD_16BIT=1")
+target_compile_definitions(bitbox PUBLIC "PRODUCT_BITBOX_MULTI=1" "APP_BTC=1" "APP_LTC=1" "APP_U2F=1" "APP_ETH=1")
 target_compile_definitions(bitbox PUBLIC TESTING)
 
 target_link_libraries(bitbox
   PUBLIC
-    wallycore
     secp256k1
-    bignum
-    sha3
   PRIVATE
+    wallycore
     base32
     ctaes
+    fatfs
+    sd-mock
 )
 
 if(SANITIZE_ADDRESS)
+  target_compile_options(bitbox_objects PUBLIC "-fsanitize=address")
   target_compile_options(bitbox PUBLIC "-fsanitize=address")
 endif()
 if(SANTIZE_UNDEFINED)
+  target_compile_options(bitbox_objects PUBLIC "-fsanitize=undefined")
   target_compile_options(bitbox PUBLIC "-fsanitize=undefined")
 endif()
 if(COVERAGE)
   target_link_libraries(bitbox PUBLIC "--coverage")
+  target_compile_options(bitbox_objects PUBLIC "--coverage")
   target_compile_options(bitbox PUBLIC "--coverage")
 endif()
 
@@ -160,26 +227,22 @@ set(TEST_LIST
    ""
    cleanup
    "-Wl,--wrap=util_cleanup_32"
-   hww
-   "-Wl,--wrap=random_32_bytes,--wrap=workflow_confirm_dismiss"
    keystore
-   "-Wl,--wrap=secp256k1_ecdsa_sign_recoverable,--wrap=memory_is_initialized,--wrap=memory_is_seeded,--wrap=memory_get_failed_unlock_attempts,--wrap=memory_reset_failed_unlock_attempts,--wrap=memory_increment_failed_unlock_attempts,--wrap=memory_set_encrypted_seed_and_hmac,--wrap=memory_get_encrypted_seed_and_hmac,--wrap=reset_reset,--wrap=salt_hash_data,--wrap=cipher_aes_hmac_encrypt"
+   "-Wl,--wrap=secp256k1_anti_exfil_sign,--wrap=memory_is_initialized,--wrap=memory_is_seeded,--wrap=memory_get_failed_unlock_attempts,--wrap=memory_reset_failed_unlock_attempts,--wrap=memory_increment_failed_unlock_attempts,--wrap=memory_set_encrypted_seed_and_hmac,--wrap=memory_get_encrypted_seed_and_hmac,--wrap=reset_reset,--wrap=salt_hash_data,--wrap=cipher_aes_hmac_encrypt,--wrap=random_32_bytes,--wrap=securechip_kdf"
+   keystore_antiklepto
+   ""
    keystore_functional
-   "-Wl,--wrap=memory_is_initialized,--wrap=memory_is_seeded,--wrap=memory_set_encrypted_seed_and_hmac,--wrap=memory_get_encrypted_seed_and_hmac,--wrap=memory_get_salt_root,--wrap=memory_get_failed_unlock_attempts,--wrap=memory_reset_failed_unlock_attempts,--wrap=memory_increment_failed_unlock_attempts,--wrap=securechip_kdf"
+   "-Wl,--wrap=memory_is_initialized,--wrap=memory_is_seeded,--wrap=memory_set_encrypted_seed_and_hmac,--wrap=memory_get_encrypted_seed_and_hmac,--wrap=memory_get_salt_root,--wrap=memory_get_failed_unlock_attempts,--wrap=memory_reset_failed_unlock_attempts,--wrap=memory_increment_failed_unlock_attempts"
    gestures
    ""
    random
    "-Wl,--wrap=rand,--wrap=wally_sha256"
    apps_common_bip32
    ""
-   app_btc
-   "-Wl,--wrap=keystore_get_xpub,--wrap=btc_common_is_valid_keypath_xpub,--wrap=btc_common_is_valid_keypath_address_simple,--wrap=btc_common_encode_xpub,--wrap=btc_common_outputhash_from_pubkeyhash"
    app_btc_multisig
-   "-Wl,--wrap=memory_multisig_get_by_hash,--wrap=apps_btc_confirm_multisig"
+   "-Wl,--wrap=memory_multisig_get_by_hash,--wrap=apps_btc_confirm_multisig_basic"
    app_btc_common
    ""
-   app_btc_confirm_locktime_rbf
-   "-Wl,--wrap=workflow_confirm_blocking,--wrap=workflow_status_blocking"
    sd
    ""
    ui_components
@@ -188,50 +251,24 @@ set(TEST_LIST
    ""
    ui_component_gestures
    ""
-   btc_sign
-   "-Wl,--wrap=workflow_verify_recipient,--wrap=workflow_verify_total,--wrap=apps_btc_confirm_locktime_rbf,--wrap=btc_common_format_amount,--wrap=btc_common_is_valid_keypath_address_simple"
-   app_btc_sign_multisig
-   "-Wl,--wrap=workflow_verify_recipient,--wrap=workflow_verify_total,--wrap=apps_btc_confirm_locktime_rbf,--wrap=memory_multisig_get_by_hash,--wrap=apps_btc_confirm_multisig"
    memory
    "-Wl,--wrap=memory_read_chunk_mock,--wrap=memory_write_chunk_mock,--wrap=rust_noise_generate_static_private_key,--wrap=memory_read_shared_bootdata_mock,--wrap=memory_write_to_address_mock"
    memory_functional
-   "-Wl,--wrap=memory_write_chunk_mock,--wrap=memory_read_chunk_mock"
+   ""
    salt
    "-Wl,--wrap=memory_get_salt_root"
    backup
-   "-Wl,--wrap=keystore_copy_seed,--wrap=memory_get_seed_birthdate,--wrap=sd_write_bin,--wrap=sd_load_bin,--wrap=sd_list_subdir,--wrap=sd_erase_file_in_subdir,--wrap=sd_file_rename,--wrap=memory_get_device_name"
+   "-Wl,--wrap=keystore_copy_seed,--wrap=memory_get_seed_birthdate,--wrap=memory_get_device_name"
    restore
-   "-Wl,--wrap=keystore_copy_seed,--wrap=keystore_encrypt_and_store_seed,--wrap=memory_get_seed_birthdate,--wrap=sd_write_bin,--wrap=sd_load_bin,--wrap=sd_list_subdir,--wrap=sd_list,--wrap=sd_erase_file_in_subdir,--wrap=sd_file_rename,--wrap=memory_get_device_name,--wrap=memory_set_device_name"
+   "-Wl,--wrap=keystore_copy_seed,--wrap=keystore_encrypt_and_store_seed,--wrap=memory_get_seed_birthdate,--wrap=memory_get_device_name,--wrap=memory_set_device_name"
    cipher
    "-Wl,--wrap=random_32_bytes"
-   sha3
-   ""
-   app_eth
-   "-Wl,--wrap=keystore_secp256k1_pubkey,--wrap=rust_ethereum_keypath_is_valid_address"
-   app_eth_common
-   ""
    app_eth_sighash
    ""
-   app_eth_sign
-   "-Wl,--wrap=app_eth_verify_standard_transaction,--wrap=app_eth_verify_erc20_transaction,--wrap=keystore_secp256k1_sign,--wrap=rust_ethereum_keypath_is_valid_address"
-   app_eth_sign_msg
-   "-Wl,--wrap=keystore_secp256k1_sign,--wrap=keystore_secp256k1_pubkey,--wrap=rust_ethereum_keypath_is_valid_address,--wrap=workflow_confirm_blocking"
-   app_eth_verify
-   "-Wl,--wrap=workflow_verify_recipient,--wrap=workflow_verify_total,--wrap=app_eth_erc20_params_get"
-   usart
-   "-Wl,--wrap=usb_processing_enqueue"
    util
    ""
-   commander_set_device_name
-   "-Wl,--wrap=workflow_confirm_blocking,--wrap=memory_set_device_name"
-   commander_set_mnemonic_passphrase_enabled
-   "-Wl,--wrap=workflow_confirm_blocking,--wrap=memory_set_mnemonic_passphrase_enabled"
    workflow_blocking
    "-Wl,--wrap=screen_process"
-   workflow_status
-   "-Wl,--wrap=ui_screen_stack_push,--wrap=ui_screen_stack_pop,--wrap=status_create,--wrap=workflow_blocking_block,--wrap=workflow_blocking_unblock"
-   workflow_cancel
-   "-Wl,--wrap=ui_screen_stack_push,--wrap=ui_screen_stack_pop,--wrap=workflow_blocking_unblock,--wrap=workflow_blocking_block,--wrap=workflow_confirm_blocking,--wrap=workflow_status_blocking"
    ugui
    ""
 )
@@ -251,7 +288,7 @@ foreach(I RANGE 0 ${TEST_LIST_LEN} 2)
     $<$<BOOL:SANITIZE_ADDRESS>:asan>
     $<$<BOOL:SANITIZE_UNDEFINED>:-fsanitize=undefined>
     -Wl,--start-group
-    rust_c
+    c-unit-tests_rust_c
     bitbox
     -Wl,--end-group
     ${CMOCKA_LIBRARIES}
@@ -265,16 +302,10 @@ endforeach()
 # They are copied from https://github.com/google/u2f-ref-code/tree/master/u2f-tests/HID
 set(U2F_TESTS
    u2f_standard
-   "-Wl,--wrap=workflow_unlock"
    u2f_hid
-   "-Wl,--wrap=workflow_status_create"
 )
 list(LENGTH U2F_TESTS U2F_TESTS_LEN)
-math(EXPR U2F_TESTS_LEN ${U2F_TESTS_LEN}-1)
-foreach(I RANGE 0 ${U2F_TESTS_LEN} 2)
-  math(EXPR I2 ${I}+1)
-  list(GET U2F_TESTS ${I} TEST_NAME)
-  list(GET U2F_TESTS ${I2} TEST_LINK_ARGS)
+foreach(TEST_NAME ${U2F_TESTS})
   set(EXE test_${TEST_NAME})
 
   # This tests link to our code
@@ -283,12 +314,11 @@ foreach(I RANGE 0 ${U2F_TESTS_LEN} 2)
     $<$<BOOL:SANITIZE_ADDRESS>:asan>
     $<$<BOOL:SANITIZE_UNDEFINED>:-fsanitize=undefined>
     -Wl,--start-group
-    rust_c
+    c-unit-tests_rust_c
     bitbox
     -Wl,--end-group
     u2f-util
     ${CMOCKA_LIBRARIES}
-    ${TEST_LINK_ARGS}
   )
   target_compile_definitions(${EXE} PRIVATE "TESTING")
   add_test(NAME test_${TEST_NAME} COMMAND ${EXE})

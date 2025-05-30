@@ -65,12 +65,6 @@ static void qtm_error_callback(uint8_t err);
  */
 static void qtouch_process_scroller_positions(void);
 
-#if PLATFORM_BITBOXBASE == 1
-/* Calculate whether buttons have been pressed
- */
-static void qtouch_process_buttons(void);
-#endif
-
 /*----------------------------------------------------------------------------
  *     Global Variables
  *----------------------------------------------------------------------------*/
@@ -81,7 +75,7 @@ qtm_control_t* p_qtm_control;
 qtm_state_t qstate;
 
 /* Measurement Done Touch Flag  */
-volatile uint8_t measurement_done_touch = 0;
+volatile bool measurement_done_touch = false;
 
 /* Error Handling */
 uint8_t module_error_code = 0;
@@ -99,7 +93,6 @@ qtm_acq_node_group_config_t ptc_qtlib_acq_gen1 = {DEF_NUM_CHANNELS,
 /* Node status, signal, calibration values */
 qtm_acq_node_data_t ptc_qtlib_node_stat1[DEF_NUM_CHANNELS];
 
-#if PLATFORM_BITBOX02 == 1
 /* Node configurations */
 qtm_acq_samd51_node_config_t ptc_seq_node_cfg1[DEF_NUM_CHANNELS] = {NODE_0_PARAMS,
                                                                     NODE_1_PARAMS,
@@ -109,11 +102,6 @@ qtm_acq_samd51_node_config_t ptc_seq_node_cfg1[DEF_NUM_CHANNELS] = {NODE_0_PARAM
                                                                     NODE_5_PARAMS,
                                                                     NODE_6_PARAMS,
                                                                     NODE_7_PARAMS};
-#elif PLATFORM_BITBOXBASE == 1
-/* Node configurations */
-qtm_acq_samd51_node_config_t ptc_seq_node_cfg1[DEF_NUM_CHANNELS] =
-    {NODE_0_PARAMS, NODE_1_PARAMS, NODE_2_PARAMS, NODE_3_PARAMS, NODE_4_PARAMS, NODE_5_PARAMS};
-#endif
 
 /* Container */
 qtm_acquisition_control_t qtlib_acq_set1 = {&ptc_qtlib_acq_gen1,
@@ -130,10 +118,6 @@ __extension__ static uint16_t scroller_position[] = {[0 ...(DEF_NUM_SCROLLERS - 
 
 /* Whether or not scroller reading exceeds threshold for custom filter */
 __extension__ static bool scroller_active[DEF_NUM_SCROLLERS] = {[0 ...(DEF_NUM_SCROLLERS - 1)] = 0};
-
-#if PLATFORM_BITBOXBASE == 1
-__extension__ static bool button_active[DEF_NUM_BUTTONS] = {[0 ...(DEF_NUM_BUTTONS - 1)] = false};
-#endif
 
 /**********************************************************/
 /*********************** Keys Module **********************/
@@ -155,7 +139,6 @@ qtm_touch_key_group_data_t qtlib_key_grp_data_set1;
 /* Key data */
 qtm_touch_key_data_t qtlib_key_data_set1[DEF_NUM_SENSORS];
 
-#if PLATFORM_BITBOX02 == 1
 /* Key Configurations */
 qtm_touch_key_config_t qtlib_key_configs_set1[DEF_NUM_SENSORS] = {KEY_0_PARAMS,
                                                                   KEY_1_PARAMS,
@@ -165,12 +148,6 @@ qtm_touch_key_config_t qtlib_key_configs_set1[DEF_NUM_SENSORS] = {KEY_0_PARAMS,
                                                                   KEY_5_PARAMS,
                                                                   KEY_6_PARAMS,
                                                                   KEY_7_PARAMS};
-#elif PLATFORM_BITBOXBASE == 1
-/* Key Configurations */
-qtm_touch_key_config_t qtlib_key_configs_set1[DEF_NUM_SENSORS] =
-    {KEY_0_PARAMS, KEY_1_PARAMS, KEY_2_PARAMS, KEY_3_PARAMS, KEY_4_PARAMS, KEY_5_PARAMS};
-#endif
-
 /* Container */
 qtm_touch_key_control_t qtlib_key_set1 = {&qtlib_key_grp_data_set1,
                                           &qtlib_key_grp_config_set1,
@@ -372,14 +349,45 @@ Notes  :
 ============================================================================*/
 static void qtm_post_process_complete(void)
 {
+    {
+        // This block is a workaround for a rare touch issue.
+        //
+        // After boot, reburst is required until the sensors are calibrated (see reburst_request
+        // below). Afterwards, they are calibrated and the sensor signal and reference values can be
+        // used to figure out touch gestures.
+        //
+        // Normally, calibration finishes quickly (tests showed in about 12 loop iterations).
+        // Afterwards, reference and signal values are non-zero. In very rare cases, a sensor can
+        // have a reference value of 0 until it is physically touched, meaning that touch is
+        // required to finish calibration. This could be due to a hardware or production quirk. In
+        // this case, reburst would be requested until that sensor is touched, and gesture detection
+        // would not start until then. In this csae, a user could not interact with the device at
+        // all until they first touched the faulty sensor.
+        //
+        // As a workaround for this, if we have sensors with a zero reference value of 0 after 30
+        // iterations, we assume that all other sensors are calibrated and allow gesture detection
+        // and user interaction. When the user then touches the weird sensor with a zero reference
+        // value in normal use of the device, it too would be calibrated and start working normally.
+        static int counter = 0;
+        if (counter == 30 && !measurement_done_touch) {
+            for (uint16_t i = 0; i < DEF_NUM_SENSORS; i++) {
+                if (qtouch_get_sensor_node_reference(i) == 0) {
+                    measurement_done_touch = true;
+                    break;
+                }
+            }
+        }
+        counter++;
+    }
+
     if ((0U != (qtlib_key_set1.qtm_touch_key_group_data->qtm_keys_status & 0x80U))) {
         p_qtm_control->binding_layer_flags |= (1U << reburst_request);
     } else {
-        measurement_done_touch = 1;
+        measurement_done_touch = true;
+    }
+
+    if (measurement_done_touch) {
         qtouch_process_scroller_positions(); // Run the custom filter
-#if PLATFORM_BITBOXBASE == 1
-        qtouch_process_buttons();
-#endif
     }
 }
 
@@ -563,6 +571,13 @@ uint16_t qtouch_get_sensor_node_signal_filtered(uint16_t sensor_node)
     uint16_t X;
     uint16_t sensor_raw = qtouch_get_sensor_node_signal(sensor_node);
     uint16_t sensor_reference = qtouch_get_sensor_node_reference(sensor_node);
+
+    if (sensor_reference == 0) {
+        // If a sensor reference is 0, it means that the sensor is not yet calibrated (or dead).
+        // The signal can be high anyway, which makes it look like the sensor is being touched when
+        // it isn't.
+        return 0;
+    }
     X = sensor_raw < sensor_reference ? 0 : sensor_raw - sensor_reference;
     // Add more weight to edge buttons because they are physically smaller (smaller readings).
     if ((sensor_node == DEF_SCROLLER_OFFSET_0) || (sensor_node == DEF_SCROLLER_OFFSET_1) ||
@@ -674,25 +689,6 @@ void qtouch_process_scroller_positions(void)
     }
 }
 
-#if PLATFORM_BITBOXBASE == 1
-bool qtouch_get_button_state(size_t idx)
-{
-    return button_active[idx];
-}
-
-void qtouch_process_buttons(void)
-{
-    for (size_t idx = 0; idx < DEF_NUM_BUTTONS; idx++) {
-        uint16_t value = qtouch_get_sensor_node_signal_filtered(DEF_BUTTON_OFFSET + idx);
-        if (value > DEF_SCROLLER_TOUCH_THRESHOLD) {
-            button_active[idx] = true;
-        } else {
-            button_active[idx] = false;
-        }
-    }
-}
-#endif
-
 /*============================================================================
 ISR(ADC0_RESRDY_vect)
 ------------------------------------------------------------------------------
@@ -703,8 +699,10 @@ Notes    :  none
 ============================================================================*/
 void ADC0_1_Handler(void)
 {
+    CRITICAL_SECTION_ENTER()
     ADC0->INTFLAG.reg |= 1U;
     qtm_samd51_ptc_handler();
+    CRITICAL_SECTION_LEAVE()
 }
 
 #endif /* TOUCH_C */

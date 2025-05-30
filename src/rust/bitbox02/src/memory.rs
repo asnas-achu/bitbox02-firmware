@@ -1,4 +1,5 @@
 // Copyright 2020 Shift Cryptosecurity AG
+// Copyright 2020 Shift Crypto AG
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -12,8 +13,45 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+extern crate alloc;
+use alloc::string::String;
+
+// deduct one for the null terminator.
+pub const DEVICE_NAME_MAX_LEN: usize = bitbox02_sys::MEMORY_DEVICE_NAME_MAX_LEN as usize - 1;
+
+#[derive(Debug)]
+pub struct Error;
+
+pub fn get_device_name() -> String {
+    let mut name = [0u8; DEVICE_NAME_MAX_LEN + 1];
+    unsafe { bitbox02_sys::memory_get_device_name(name.as_mut_ptr()) }
+    crate::util::str_from_null_terminated(&name[..])
+        .unwrap()
+        .into()
+}
+
+/// `name.as_bytes()` must be smaller or equal to
+/// `DEVICE_NAME_MAX_LEN`, otherwise this function panics.
+pub fn set_device_name(name: &str) -> Result<(), Error> {
+    match unsafe {
+        bitbox02_sys::memory_set_device_name(
+            crate::str_to_cstr_force!(name, DEVICE_NAME_MAX_LEN).as_ptr(),
+        )
+    } {
+        true => Ok(()),
+        false => Err(Error),
+    }
+}
+
 pub fn is_initialized() -> bool {
     unsafe { bitbox02_sys::memory_is_initialized() }
+}
+
+pub fn set_initialized() -> Result<(), ()> {
+    match unsafe { bitbox02_sys::memory_set_initialized() } {
+        true => Ok(()),
+        false => Err(()),
+    }
 }
 
 pub fn is_mnemonic_passphrase_enabled() -> bool {
@@ -59,5 +97,44 @@ pub fn add_noise_remote_static_pubkey(pubkey: &[u8; 32]) -> Result<(), ()> {
     match unsafe { bitbox02_sys::memory_add_noise_remote_static_pubkey(pubkey.as_ptr()) } {
         true => Ok(()),
         false => Err(()),
+    }
+}
+
+pub fn set_mnemonic_passphrase_enabled(enabled: bool) -> Result<(), ()> {
+    match unsafe { bitbox02_sys::memory_set_mnemonic_passphrase_enabled(enabled) } {
+        true => Ok(()),
+        false => Err(()),
+    }
+}
+
+pub fn set_seed_birthdate(timestamp: u32) -> Result<(), ()> {
+    match unsafe { bitbox02_sys::memory_set_seed_birthdate(timestamp) } {
+        true => Ok(()),
+        false => Err(()),
+    }
+}
+
+pub fn get_seed_birthdate() -> u32 {
+    let mut timestamp = core::mem::MaybeUninit::uninit();
+    unsafe {
+        bitbox02_sys::memory_get_seed_birthdate(timestamp.as_mut_ptr());
+        timestamp.assume_init()
+    }
+}
+
+pub fn multisig_set_by_hash(hash: &[u8], name: &str) -> Result<(), bitbox02_sys::memory_result_t> {
+    if hash.len() != 32 {
+        return Err(bitbox02_sys::memory_result_t::MEMORY_ERR_INVALID_INPUT);
+    }
+    match unsafe {
+        bitbox02_sys::memory_multisig_set_by_hash(
+            hash.as_ptr(),
+            crate::util::str_to_cstr_vec(name)
+                .or(Err(bitbox02_sys::memory_result_t::MEMORY_ERR_INVALID_INPUT))?
+                .as_ptr(),
+        )
+    } {
+        bitbox02_sys::memory_result_t::MEMORY_OK => Ok(()),
+        err => Err(err),
     }
 }

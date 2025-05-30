@@ -12,8 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#![cfg_attr(not(test), no_std)]
+#![no_std]
 #![feature(alloc_error_handler)] // used in alloc.rs
+#![feature(lang_items)]
 
 #[cfg(test)]
 #[macro_use]
@@ -21,31 +22,36 @@ extern crate std;
 
 // Since util_c defines an "alloc_error_handler" we get conflicts with std when testing
 #[cfg(not(test))]
+// for `format!`
+#[macro_use]
 mod alloc;
 
-mod async_usb;
-mod noise;
-mod sha2;
 mod util;
-mod workflow;
 
-#[cfg(feature = "platform-bitboxbase")]
-pub mod bitboxbase;
-
-#[cfg(feature = "platform-bitbox02")]
-pub mod bitbox02;
-
+#[cfg(any(feature = "app-bitcoin", feature = "app-litecoin"))]
+mod app_bitcoin;
+#[cfg(feature = "firmware")]
+mod async_usb;
+#[cfg(feature = "firmware")]
+mod bip32;
+#[cfg(feature = "firmware")]
+mod noise;
+#[cfg(feature = "firmware")]
+mod sha2;
 #[cfg(feature = "app-ethereum")]
-pub mod app_ethereum;
+mod sha3;
+#[cfg(feature = "firmware")]
+mod workflow;
 
 // Whenever execution reaches somewhere it isn't supposed to rust code will "panic". Our panic
 // handler will print the available information on the screen. If we compile with `panic=abort`
 // this code will never get executed.
 #[cfg(not(test))]
+#[cfg(not(feature = "testing"))]
 #[cfg_attr(feature = "bootloader", allow(unused_variables))]
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
-    #[cfg(not(feature = "bootloader"))]
+    #[cfg(feature = "firmware")]
     bitbox02_rust::print_debug!(0, "Error: {}", info);
     loop {}
 }

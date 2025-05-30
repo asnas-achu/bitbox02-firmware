@@ -14,7 +14,7 @@ string(REPLACE "-mfpu=fpv4-sp-d16" "" MODIFIED_C_FLAGS ${MODIFIED_C_FLAGS_TMP})
 # wally-core
 
 # configure flags for secp256k1 bundled in libwally core, to reduce memory consumption
-set(LIBWALLY_SECP256k1_FLAGS --with-ecmult-window=2 --with-ecmult-gen-precision=2 --enable-ecmult-static-precomputation)
+set(LIBWALLY_SECP256k1_FLAGS --with-ecmult-window=2 --with-ecmult-gen-precision=2 --enable-ecmult-static-precomputation --enable-module-schnorrsig)
 set(LIBWALLY_CONFIGURE_FLAGS --enable-static --disable-shared --disable-tests ${LIBWALLY_SECP256k1_FLAGS})
 if(SANITIZE_ADDRESS)
   set(LIBWALLY_CFLAGS "-fsanitize=address")
@@ -36,7 +36,7 @@ set(LIBWALLY_CFLAGS  "\
 set(LIBWALLY_CFLAGS "${LIBWALLY_CFLAGS} -Wno-cast-qual -Wno-cast-align \
   -Wno-missing-prototypes -Wno-redundant-decls \
   -Wno-switch-default -Wno-missing-declarations \
-  -Wno-array-bounds \
+  -Wno-array-bounds -Wno-unused-label -Wno-sign-compare -Wno-type-limits \
 ")
 if(CMAKE_CROSSCOMPILING)
   set(LIBWALLY_LDFLAGS --specs=nosys.specs)
@@ -222,17 +222,19 @@ set_property(TARGET asf4-drivers PROPERTY INTERFACE_LINK_LIBRARIES "")
   set_property(TARGET cryptoauthlib PROPERTY INTERFACE_LINK_LIBRARIES "")
   target_compile_definitions(cryptoauthlib PUBLIC ATCA_HAL_CUSTOM ATCA_NO_POLL)
   target_include_directories(cryptoauthlib SYSTEM PUBLIC cryptoauthlib/lib)
-  target_compile_options(cryptoauthlib PRIVATE -Wno-pedantic -Wno-incompatible-pointer-types -Wno-unused-parameter -Wno-unused-variable)
-
-  add_library(fatfs
-    FatFs/source/ff.c
-    FatFs/source/ffunicode.c
-  )
-  target_link_libraries(fatfs samd51a-ds asf4-drivers asf4-drivers-min)
-  set_property(TARGET fatfs PROPERTY INTERFACE_LINK_LIBRARIES "")
-  target_include_directories(fatfs SYSTEM PUBLIC FatFs/source)
-  target_compile_options(fatfs PRIVATE -Wno-switch-default)
+  target_compile_options(cryptoauthlib PRIVATE -Wno-pedantic -Wno-incompatible-pointer-types -Wno-unused-parameter -Wno-unused-variable -Wno-cast-qual)
 endif() # CMAKE_CROSSCOMPILING
+
+# fatfs must to be linked together with a diskio middleware:
+# - in the firmware, it is linked with asf4-drivers, which contains sdmmc_diskio.c (writing to actual microSD cards)
+# - in unit tests, it is linked with a lib containing mock_diskio.c (volume mounted in RAM).
+add_library(fatfs
+  fatfs/source/ff.c
+  fatfs/source/ffunicode.c
+  )
+set_property(TARGET fatfs PROPERTY INTERFACE_LINK_LIBRARIES "")
+target_include_directories(fatfs SYSTEM PUBLIC fatfs/source)
+target_compile_options(fatfs PRIVATE -Wno-switch-default)
 
 add_library(base32
   base32/base32.c
@@ -244,17 +246,3 @@ add_library(ctaes
   ctaes/ctaes-cbc.c
 )
 target_include_directories(ctaes SYSTEM PUBLIC ctaes)
-
-add_library(sha3
-  sha3/sha3.c
-)
-target_include_directories(sha3 SYSTEM PUBLIC sha3)
-target_compile_definitions(sha3 PUBLIC USE_KECCAK)
-target_compile_options(sha3 PRIVATE -Wno-cast-qual)
-
-add_library(bignum
-  bignum/bignum.c
-  bignum/largeprime.c
-)
-target_include_directories(bignum SYSTEM PUBLIC bignum)
-target_compile_options(bignum PRIVATE -Wno-missing-prototypes -Wno-missing-declarations -Wno-switch-default)

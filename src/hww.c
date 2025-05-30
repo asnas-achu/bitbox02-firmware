@@ -57,12 +57,12 @@ typedef struct {
  * N bytes: short firmware version string, ascii encoded. E.g. "v4.12.2". Not null terminated.
  * 1 byte: platform code:
  * - 0x00 - BitBox02
- * - 0x01 - BitBoxBase
+ * - 0x01 - BitBoxBase (deprecated)
  * 1 byte: edition code:
  * - For the BitBox02 edition:
  * - - 0x00 - Multi
  * - - 0x01 - Bitcoin-only
- * - For the BitBoxBase platform:
+ * - For the BitBoxBase platform (deprecated):
  " - 0x00 - Standard
  * 1 byte: 0x00 if the device is locked, 0x01 if the device is unlocked.
  * @param[out] buf serialize info to this buffer.
@@ -90,10 +90,6 @@ static size_t _api_info(uint8_t* buf)
     *current = 0x00;
     current++;
     *current = 0x01;
-#elif PRODUCT_BITBOX_BASE == 1 || PRODUCT_BITBOXBASE_FACTORYSETUP == 1
-    *current = 0x01;
-    current++;
-    *current = 0x00;
 #endif
     current++;
 
@@ -135,7 +131,7 @@ static void _process_packet(const in_buffer_t* in_req, hww_packet_rsp_t* out_rsp
 {
     out_rsp->status = HWW_RSP_NACK;
     // Spawn async task, which is polled in the main loop.
-    rust_async_usb_spawn_hww(rust_util_bytes(in_req->data, in_req->len));
+    rust_async_usb_on_request_hww(rust_util_bytes(in_req->data, in_req->len));
     // Lock USB stack so U2F requests get a BUSY response.
     usb_processing_lock(usb_processing_hww());
     // Some tasks have an 'early return' path that is not blocking. We spin the task once so we can

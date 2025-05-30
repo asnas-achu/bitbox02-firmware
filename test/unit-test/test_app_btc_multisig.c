@@ -39,18 +39,17 @@ bool __wrap_memory_multisig_get_by_hash(const uint8_t* hash, char* name_out)
     return true;
 }
 
-bool __wrap_apps_btc_confirm_multisig(
+bool __wrap_apps_btc_confirm_multisig_basic(
     const char* title,
-    BTCCoin coin,
+    const app_btc_coin_params_t* params,
     const char* name,
     const BTCScriptConfig_Multisig* multisig,
     bool verify_xpubs)
 {
     assert_string_equal(title, "Receive to");
-    check_expected(coin);
+    check_expected(params->coin);
     assert_string_equal(name, _multisig_name);
     check_expected(multisig);
-    assert_false(verify_xpubs);
     return true;
 }
 
@@ -67,15 +66,18 @@ static uint8_t _mock_bip39_seed[64] =
 
 typedef struct {
     BTCCoin coin;
+    BTCScriptConfig_Multisig_ScriptType script_type;
     uint32_t threshold;
     size_t xpubs_count;
     const char* xpubs[20];
     size_t our_xpub_index;
     const char* out;
     const uint32_t keypath[6];
+    const size_t keypath_len;
 } testcase_t;
 
 static testcase_t _tests[] = {
+    /** P2WSH **/
     {
         .coin = BTCCoin_BTC,
         .threshold = 1,
@@ -98,6 +100,7 @@ static testcase_t _tests[] = {
                 1,
                 2,
             },
+        .keypath_len = 6,
     },
     {
         .coin = BTCCoin_TBTC,
@@ -121,6 +124,7 @@ static testcase_t _tests[] = {
                 1,
                 2,
             },
+        .keypath_len = 6,
     },
     {
         .coin = BTCCoin_TBTC,
@@ -157,12 +161,66 @@ static testcase_t _tests[] = {
                 1,
                 2,
             },
+        .keypath_len = 6,
+    },
+
+    /** P2SH **/
+    {
+        .coin = BTCCoin_BTC,
+        .script_type = BTCScriptConfig_Multisig_ScriptType_P2WSH_P2SH,
+        .threshold = 2,
+        .xpubs_count = 2,
+        .xpubs =
+            {
+                "xpub6FEZ9Bv73h1vnE4TJG4QFj2RPXJhhsPbnXgFyH3ErLvpcZrDcynY65bhWga8PazWHLSLi23PoBhGcL"
+                "cYW6JRiJ12zXZ9Aop4LbAqsS3gtcy",
+                "xpub6EGAio99SxrurYgGH5BEzSiM4ZNedDX68RTGTSzGt5gk4STbs8B35ASC3RMdysGhJ7dJfffQcQEzFA"
+                "kLxvMTyDsdrvMmsd45gr8pDmtTzEX",
+            },
+        .our_xpub_index = 1,
+        .out = "3BKdK5c2kcFrNmmJbMAeWuveaoYDB4BYvu",
+        .keypath =
+            {
+                48 + BIP32_INITIAL_HARDENED_CHILD,
+                0 + BIP32_INITIAL_HARDENED_CHILD,
+                0 + BIP32_INITIAL_HARDENED_CHILD,
+                1 + BIP32_INITIAL_HARDENED_CHILD,
+                1,
+                0,
+            },
+        .keypath_len = 6,
+    },
+
+    /** P2SH Nunchuk keypath **/
+    {
+        .coin = BTCCoin_BTC,
+        .script_type = BTCScriptConfig_Multisig_ScriptType_P2WSH_P2SH,
+        .threshold = 2,
+        .xpubs_count = 2,
+        .xpubs =
+            {
+                "xpub6FEZ9Bv73h1vnE4TJG4QFj2RPXJhhsPbnXgFyH3ErLvpcZrDcynY65bhWga8PazWHLSLi23PoBhGcL"
+                "cYW6JRiJ12zXZ9Aop4LbAqsS3gtcy",
+                "xpub6C2Btqv4ZLgC3f2kjqEvsWUsJosEYVzrMTS8JHjZHrQpuVRyjtXcGfwR5dtueTQaTPAEyiiAknU6V5"
+                "GUyR4ryT2y2tv3VRnCNf57GWqocgd",
+            },
+        .our_xpub_index = 1,
+        .out = "341hw7cuzpf2AtSuXupX5Pu3tkkXv24bvo",
+        .keypath =
+            {
+                48 + BIP32_INITIAL_HARDENED_CHILD,
+                0 + BIP32_INITIAL_HARDENED_CHILD,
+                0 + BIP32_INITIAL_HARDENED_CHILD,
+                1,
+                0,
+            },
+        .keypath_len = 5,
     },
 };
 
-static void _test_app_btc_address_multisig_p2wsh(void** state)
+static void _test_app_btc_address_multisig(void** state)
 {
-    mock_state(_mock_seed, _mock_bip39_seed);
+    keystore_mock_unlocked(_mock_seed, sizeof(_mock_seed), _mock_bip39_seed);
 
     for (size_t test_case_index = 0; test_case_index < sizeof(_tests) / sizeof(testcase_t);
          test_case_index++) {
@@ -172,19 +230,21 @@ static void _test_app_btc_address_multisig_p2wsh(void** state)
             .threshold = test_case->threshold,
             .xpubs_count = test_case->xpubs_count,
             .our_xpub_index = test_case->our_xpub_index,
+            .script_type = test_case->script_type,
         };
         for (size_t xpub_idx = 0; xpub_idx < test_case->xpubs_count; xpub_idx++) {
             multisig.xpubs[xpub_idx] = btc_util_parse_xpub(test_case->xpubs[xpub_idx]);
         }
 
         char out[XPUB_ENCODED_LEN] = {0};
-        expect_value(__wrap_apps_btc_confirm_multisig, coin, test_case->coin);
-        expect_memory(__wrap_apps_btc_confirm_multisig, multisig, &multisig, sizeof(multisig));
-        bool result = app_btc_address_multisig_p2wsh(
+        expect_value(__wrap_apps_btc_confirm_multisig_basic, params->coin, test_case->coin);
+        expect_memory(
+            __wrap_apps_btc_confirm_multisig_basic, multisig, &multisig, sizeof(multisig));
+        bool result = app_btc_address_multisig(
             test_case->coin,
             &multisig,
             test_case->keypath,
-            sizeof(test_case->keypath) / sizeof(uint32_t),
+            test_case->keypath_len,
             out,
             sizeof(out),
             false);
@@ -196,7 +256,7 @@ static void _test_app_btc_address_multisig_p2wsh(void** state)
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(_test_app_btc_address_multisig_p2wsh),
+        cmocka_unit_test(_test_app_btc_address_multisig),
     };
     return cmocka_run_group_tests(tests, NULL, NULL);
 }

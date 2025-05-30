@@ -14,7 +14,6 @@
 
 #include "bootloader.h"
 #include "bootloader_version.h"
-#include "leds.h"
 #include "mpu_regions.h"
 
 #include <driver_init.h>
@@ -24,6 +23,7 @@
 #include <qtouch/qtouch.h>
 #endif
 #include <flags.h>
+#include <memory/memory_shared.h>
 #include <memory/nvmctrl.h>
 #include <pukcc/curve_p256.h>
 #include <screen.h>
@@ -31,13 +31,8 @@
 #include <ui/fonts/arial_fonts.h>
 #include <ui/oled/oled.h>
 #include <ui/ugui/ugui.h>
-#if PLATFORM_BITBOXBASE == 1
-#include <usart/usart.h>
-#include <usart/usart_frame.h>
-#elif PLATFORM_BITBOX02 == 1
 #include <usb/usb.h>
 #include <usb/usb_packet.h>
-#endif
 #include <usb/usb_processing.h>
 #include <util.h>
 
@@ -86,7 +81,7 @@
 #define OP_STATUS_ERR_UNLOCK ((uint8_t)'U')
 #define OP_STATUS_ERR_LOCK ((uint8_t)'K')
 
-extern volatile uint8_t measurement_done_touch;
+extern volatile bool measurement_done_touch;
 
 COMPILER_ALIGNED(128)
 static struct sha_context _pukcc_sha256_context;
@@ -114,6 +109,8 @@ COMPILER_PACK_RESET()
 typedef uint32_t version_t;
 typedef union {
     struct __attribute__((__packed__)) {
+        // `hardware_version` is deprecated/unused, as MPU prevents the firmware from easily reading
+        // this.
         uint16_t hardware_version;
         uint8_t is_initialized[2];
         version_t signing_pubkeys_version;
@@ -130,14 +127,6 @@ typedef union {
     uint8_t bytes[FLASH_BOOTDATA_LEN];
 } boot_data_t;
 
-typedef union {
-    // If changed, also need to change memory.c
-    struct __attribute__((__packed__)) {
-        uint8_t auto_enter;
-        uint8_t upside_down;
-    } fields;
-    uint8_t bytes[FLASH_SHARED_DATA_LEN];
-} shared_data_t;
 #pragma GCC diagnostic pop
 // Be sure to not overflow boot data area
 #if (                                                                            \
@@ -158,8 +147,28 @@ typedef union {
 #error "incompatible bootloader data macro"
 #endif
 
-static uint8_t _loading_ready = 0;
+static bool _loading_ready = false;
 static uint8_t _firmware_num_chunks = 0;
+// Indicates whether the whole app flash contains only 0xFF.
+// This controls bootloader text messages on the screen.
+// The value is computed at bootloader enter.
+static bool _is_app_flash_empty = false;
+
+// A "bare" firmware hash where all app flash sections are empty.
+// Bare meaning the hash is computed in the same way as _firmware_hash except
+// the firmware version is omitted.
+// If FLASH_APP_LEN is changed, recompute with either a shell command:
+//     printf '%884736s' | tr ' ' '\377' | openssl sha256 -binary | openssl sha256 -hex
+// or python:
+//     hashlib.sha256(hashlib.sha256(b'\xff' * 884736).digest()).hexdigest()
+static const uint8_t _empty_bare_flash_hash[SHA256_DIGEST_LENGTH] = {
+    0xbf, 0x71, 0x80, 0xc1, 0x23, 0xdf, 0xb5, 0x96, 0x1d, 0x93, 0xcd, 0x5f, 0xd9, 0x8a, 0xa4, 0x35,
+    0x00, 0xb8, 0xaf, 0x3a, 0x79, 0xf8, 0xc6, 0x56, 0x4a, 0x9b, 0x02, 0xe1, 0x8a, 0xb8, 0x21, 0xae,
+};
+#if FLASH_APP_LEN != 884736
+#error "FLASH_APP_LEN changed; recompute _empty_bare_flash_hash"
+#endif
+
 // clang-format off
 #if PRODUCT_BITBOX_BTCONLY == 1
 static const uint8_t _root_pubkeys[BOOT_NUM_ROOT_SIGNING_KEYS][BOOT_PUBKEY_LEN] = { // order is important
@@ -201,27 +210,6 @@ static const uint8_t _root_pubkeys[BOOT_NUM_ROOT_SIGNING_KEYS][BOOT_PUBKEY_LEN] 
         0x1b, 0x32, 0x7d, 0x92, 0xee, 0x25, 0x6b, 0xc4, 0x07, 0xf6, 0x82, 0xff, 0xac, 0x12, 0x0d, 0xec,
         0x6b, 0x80, 0x23, 0x28, 0x62, 0xb9, 0x7d, 0xfd, 0x3d, 0xcf, 0x21, 0xdb, 0xb3, 0xf5, 0x4e, 0x4c,
         0x1b, 0xec, 0x2b, 0x99, 0x40, 0x61, 0x3e, 0xef, 0xe7, 0x9e, 0x6a, 0x2b, 0x10, 0xbe, 0xda, 0xc2,
-    },
-};
-#elif PRODUCT_BITBOX_BASE == 1
-static const uint8_t _root_pubkeys[BOOT_NUM_ROOT_SIGNING_KEYS][BOOT_PUBKEY_LEN] = { // order is important
-    {
-        0x89, 0x61, 0xff, 0xaa, 0x89, 0x9b, 0x9d, 0x2d, 0x71, 0xee, 0x31, 0x62, 0xe2, 0x01, 0x20, 0xbe,
-        0x63, 0x0a, 0xfb, 0x5d, 0xf3, 0x5c, 0x99, 0xbf, 0x10, 0xa9, 0x15, 0xbf, 0x48, 0xd2, 0xc6, 0xf6,
-        0xa0, 0x83, 0xbe, 0x8b, 0xb5, 0x35, 0xf7, 0x69, 0x67, 0xc8, 0x2a, 0xa5, 0xdd, 0x5a, 0xe8, 0x7e,
-        0x3e, 0xe6, 0xa0, 0x4d, 0x87, 0x9c, 0xba, 0x08, 0x3a, 0x46, 0x63, 0x62, 0xb7, 0xc1, 0x86, 0x35,
-    },
-    {
-        0x3a, 0xb8, 0x77, 0x41, 0x6e, 0x4e, 0x1d, 0xfc, 0xcb, 0x5c, 0xec, 0xdd, 0xf5, 0xfb, 0x42, 0x18,
-        0x51, 0x1b, 0xe3, 0x5e, 0x23, 0x06, 0x9e, 0x86, 0x20, 0x0c, 0x79, 0x7e, 0xc7, 0xc5, 0xd7, 0xe3,
-        0x04, 0x1e, 0xc7, 0x23, 0xec, 0x1e, 0xae, 0xbe, 0xf2, 0x22, 0xad, 0x60, 0xda, 0x93, 0xea, 0xe7,
-        0xf0, 0x60, 0x48, 0xd1, 0x66, 0x34, 0xf9, 0xf0, 0xcb, 0xa9, 0x7a, 0x26, 0x50, 0x2a, 0x01, 0xd1,
-    },
-    {
-        0x03, 0xc9, 0xb2, 0xd1, 0xea, 0x13, 0x6a, 0x0c, 0x5f, 0xe5, 0x01, 0x91, 0x32, 0xe6, 0x57, 0xf4,
-        0x2d, 0xfa, 0x75, 0x8f, 0x74, 0xb0, 0xb3, 0xe3, 0x74, 0x0e, 0x51, 0xdc, 0x5f, 0x7f, 0xd6, 0x0d,
-        0xdb, 0x00, 0x94, 0x7a, 0xa3, 0x2a, 0xff, 0x05, 0x20, 0xa9, 0x66, 0xfc, 0xe7, 0xdd, 0x2a, 0x81,
-        0x8e, 0x6c, 0xd1, 0x48, 0xc3, 0x54, 0x8a, 0x9d, 0xfb, 0x6b, 0xdf, 0x61, 0xd6, 0xc4, 0xf3, 0xee,
     },
 };
 #else
@@ -336,7 +324,10 @@ static void _render_default_screen(void)
 {
     UG_ClearBuffer();
     _load_logo();
-    UG_PutString(1, SCREEN_HEIGHT - 9, "BOOTLOADER", false);
+    if (_is_app_flash_empty) {
+        UG_PutString(0, SCREEN_HEIGHT - 9 * 2, "Let's get started!", false);
+    }
+    UG_PutString(0, SCREEN_HEIGHT - 9, "See the BitBoxApp", false);
     UG_SendBuffer();
 }
 
@@ -352,44 +343,75 @@ static void _render_progress(float progress)
     } else {
         _load_arrow(0, SCREEN_HEIGHT - 16, 10);
     }
-    UG_PutString(SCREEN_WIDTH / 2 - 3, SCREEN_HEIGHT - 9 * 2, "UPGRADING", false);
+    const char* msg = "UPGRADING";
+    if (_is_app_flash_empty) {
+        msg = "INSTALLING";
+    }
+    UG_PutString(SCREEN_WIDTH / 2 - 3, SCREEN_HEIGHT - 9 * 2, msg, false);
     UG_SendBuffer();
 }
 
 static void _render_hash(const char* title, const uint8_t* hash)
 {
-    uint8_t seconds = 10;
-    char message[16];
+    // If you change this, check the timer_buf size below.
+    const uint8_t seconds = 10; // how many seconds to show screen
+    const UG_S16 title_margin = 7; // Margin between title and hash
+    const UG_FONT* f_mono = &font_monogram_5X9; // monospaced font
+    const UG_FONT* f_regular = &font_font_a_9X9; // regular font
+
+    // Convert hash to ascii hex
     char hash_hex[2 * SHA256_DIGEST_LENGTH + 1];
     util_uint8_to_hex(hash, SHA256_DIGEST_LENGTH, hash_hex);
-    char scratch = 0;
+
+    // Buffer for timer. 3 bytes would be enough to hold the string up to "9s", but we do a bit more
+    // just in case the number of seconds changes.
+    char timer_buf[4];
+    // Store the width of the timer string in pixels.
+    UG_S16 timer_str_width = 0;
+    // 4 lines à 16 chars, 3 newline chars, one null terminator.
+    char hash_multiline[4 * 16 + 3 + 1] = {0};
+    snprintf(
+        hash_multiline,
+        sizeof(hash_multiline),
+        "%.16s\n%.16s\n%.16s\n%.16s",
+        &hash_hex[0],
+        &hash_hex[16],
+        &hash_hex[32],
+        &hash_hex[48]);
+
     for (uint8_t i = 1; i <= seconds; i++) {
-        snprintf(message, sizeof(message), "HASH  (%2ds)", seconds - i);
         UG_ClearBuffer();
-        UG_PutString(0, SCREEN_HEIGHT - 9, message, false);
-        UG_PutString(0, SCREEN_HEIGHT - 9 * 2, title, false);
+        UG_PutString(0, 0, title, false);
 
-        scratch = hash_hex[16];
-        hash_hex[16] = 0;
-        UG_PutString(0, 0, hash_hex, false);
-        hash_hex[16] = scratch;
+        snprintf(timer_buf, sizeof(timer_buf), "%ds", seconds - i);
+        UG_MeasureString(&timer_str_width, NULL, timer_buf);
+        UG_PutString(
+            SCREEN_WIDTH - timer_str_width,
+            SCREEN_HEIGHT - f_regular->char_height,
+            timer_buf,
+            false);
 
-        scratch = hash_hex[32];
-        hash_hex[32] = 0;
-        UG_PutString(0, 9, &hash_hex[16], false);
-        hash_hex[32] = scratch;
+        UG_FontSelect(f_mono);
+        UG_PutString(0, title_margin + f_regular->char_height, hash_multiline, false);
 
-        scratch = hash_hex[48];
-        hash_hex[48] = 0;
-        UG_PutString(0, 18, &hash_hex[32], false);
-        hash_hex[48] = scratch;
-
-        UG_PutString(0, 27, &hash_hex[48], false);
+        UG_FontSelect(f_regular);
 
         UG_SendBuffer();
         delay_ms(1000);
     }
     _render_default_screen();
+}
+
+// Sets _is_app_flash_empty by computing a "bare" hash, identical to _firmware_hash
+// except omitting the firmware version.
+static void _compute_is_app_flash_empty(void)
+{
+    uint8_t hash[SHA256_DIGEST_LENGTH];
+    sha_sync_sha256_start(&HASH_ALGORITHM_0, &_pukcc_sha256_context, false);
+    sha_sync_sha256_update(&HASH_ALGORITHM_0, (const uint8_t*)FLASH_APP_START, FLASH_APP_LEN);
+    sha_sync_sha256_finish(&HASH_ALGORITHM_0, hash);
+    pukcc_sha256_compute(hash, SHA256_DIGEST_LENGTH, hash);
+    _is_app_flash_empty = MEMEQ(hash, _empty_bare_flash_hash, sizeof(_empty_bare_flash_hash));
 }
 
 static size_t _report_status(uint8_t status, uint8_t* output)
@@ -403,7 +425,7 @@ static size_t _api_write_chunk(const uint8_t* buf, uint8_t chunknum, uint8_t* ou
     if (!_loading_ready) {
         return _report_status(OP_STATUS_ERR_LOAD_FLAG, output);
     }
-    _loading_ready = 0;
+    _loading_ready = false;
 
     if (BOOT_OP_LEN + FIRMWARE_CHUNK_LEN > USB_DATA_MAX_LEN) {
         return _report_status(OP_STATUS_ERR_MACRO, output);
@@ -419,7 +441,7 @@ static size_t _api_write_chunk(const uint8_t* buf, uint8_t chunknum, uint8_t* ou
             (const void*)(FLASH_APP_START + (chunknum * FIRMWARE_CHUNK_LEN)),
             buf,
             FIRMWARE_CHUNK_LEN)) {
-        _loading_ready = 1;
+        _loading_ready = true;
         return _report_status(OP_STATUS_OK, output);
     }
 
@@ -440,7 +462,7 @@ static size_t _api_write_chunk(const uint8_t* buf, uint8_t chunknum, uint8_t* ou
     }
 
     size_t len = _report_status(OP_STATUS_OK, output);
-    _loading_ready = 1;
+    _loading_ready = true;
     return len;
 }
 
@@ -459,7 +481,7 @@ static size_t _api_firmware_erase(uint8_t firmware_num_chunks, uint8_t* output)
     if (firmware_num_chunks > 0) {
         _render_progress(0);
     }
-    _loading_ready = 0;
+    _loading_ready = false;
     for (uint32_t i = 0; i < (uint32_t)FLASH_APP_PAGE_NUM; i += FLASH_REGION_PAGE_NUM) {
         if (flash_unlock(&FLASH_0, FLASH_APP_START + i * FLASH_PAGE_SIZE, FLASH_REGION_PAGE_NUM) !=
             FLASH_REGION_PAGE_NUM) {
@@ -484,7 +506,7 @@ static size_t _api_firmware_erase(uint8_t firmware_num_chunks, uint8_t* output)
     }
     if (firmware_num_chunks > 0) {
         _firmware_num_chunks = firmware_num_chunks;
-        _loading_ready = 1;
+        _loading_ready = true;
     }
     return _report_status(OP_STATUS_OK, output);
 }
@@ -560,7 +582,7 @@ static void _maybe_show_hash(void)
     }
     uint8_t hash[SHA256_DIGEST_LENGTH];
     _firmware_hash(data, hash);
-    _render_hash("FIRMWARE", hash);
+    _render_hash("Firmware hash", hash);
 }
 
 /*
@@ -715,14 +737,14 @@ static size_t _api_get_hashes(const uint8_t* input, uint8_t* output)
     memcpy(output + BOOT_OP_LEN, hash, SHA256_DIGEST_LENGTH);
 
     if (input[0]) {
-        _render_hash("FIRMWARE", hash);
+        _render_hash("Firmware hash", hash);
     }
 
     _hash_signing_keys(data, hash);
     memcpy(output + BOOT_OP_LEN + SHA256_DIGEST_LENGTH, hash, SHA256_DIGEST_LENGTH);
 
     if (input[1]) {
-        _render_hash("SIGKEYS", hash);
+        _render_hash("Sigkeys hash", hash);
     }
 
     size_t len = _report_status(OP_STATUS_OK, output);
@@ -766,8 +788,8 @@ static size_t _api_versions(uint8_t* output)
 
 static void _api_reboot(void)
 {
-    shared_data_t shared_data;
-    memcpy(shared_data.bytes, (uint8_t*)(FLASH_SHARED_DATA_START), FLASH_SHARED_DATA_LEN);
+    chunk_shared_t shared_data;
+    memory_read_shared_bootdata(&shared_data);
     if (shared_data.fields.auto_enter == sectrue_u8) {
         shared_data.fields.auto_enter = secfalse_u8;
         _write_chunk(FLASH_SHARED_DATA_START, shared_data.bytes);
@@ -777,16 +799,12 @@ static void _api_reboot(void)
 
 static size_t _api_screen_rotate(uint8_t* output)
 {
-#if PLATFORM_BITBOX02 == 1
     if (_loading_ready) {
         return _report_status(OP_STATUS_ERR_LOAD_FLAG, output);
     }
     screen_rotate();
     _render_default_screen();
     return _report_status(OP_STATUS_OK, output);
-#elif PLATFORM_BITBOXBASE == 1
-    return _report_status(OP_STATUS_ERR_INVALID_CMD, output);
-#endif
 }
 
 static size_t _api_command(const uint8_t* input, uint8_t* output, const size_t max_out_len)
@@ -834,7 +852,7 @@ static size_t _api_command(const uint8_t* input, uint8_t* output, const size_t m
         break;
     default:
         len = _report_status(OP_STATUS_ERR_INVALID_CMD, output);
-        _loading_ready = 0;
+        _loading_ready = false;
         char msg[100];
         snprintf(msg, 100, "Command: %u unknown", input[0]);
         _render_message(msg, 1000);
@@ -955,10 +973,10 @@ static bool _devdevice_enter(secbool_u32 firmware_verified)
 void bootloader_jump(void)
 {
     boot_data_t bootdata;
-    shared_data_t shared_data;
+    chunk_shared_t shared_data;
 
     memcpy(bootdata.bytes, (uint8_t*)(FLASH_BOOTDATA_START), FLASH_BOOTDATA_LEN);
-    memcpy(shared_data.bytes, (uint8_t*)(FLASH_SHARED_DATA_START), FLASH_SHARED_DATA_LEN);
+    memory_read_shared_bootdata(&shared_data);
 
     _check_init(&bootdata);
 
@@ -972,15 +990,10 @@ void bootloader_jump(void)
 
     if (shared_data.fields.auto_enter != sectrue_u8) {
 #ifdef BOOTLOADER_DEVDEVICE
-#if PLATFORM_BITBOXBASE == 1
-        // We don't have touch on base dev bootloader yet
-        _binary_exec();
-#elif PLATFORM_BITBOX02 == 1
         if (!_devdevice_enter(_firmware_verified_jump(&bootdata, secfalse_u32))) {
             _binary_exec();
             /* no return */
         }
-#endif
 #else
         _firmware_verified_jump(&bootdata, sectrue_u32); // no return if firmware is valid
         _render_message("Firmware\ninvalid\n \nEntering bootloader", 3000);
@@ -988,13 +1001,9 @@ void bootloader_jump(void)
     }
 
     // App not entered. Start USB API to receive boot commands
+    _compute_is_app_flash_empty();
     _render_default_screen();
-#if PLATFORM_BITBOX02 == 1
     if (usb_start(_api_setup) != ERR_NONE) {
         _render_message("Failed to initialize USB", 0);
     }
-#elif PLATFORM_BITBOXBASE == 1
-    usart_start();
-    _api_setup();
-#endif
 }

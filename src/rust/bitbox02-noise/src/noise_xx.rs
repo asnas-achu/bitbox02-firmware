@@ -93,7 +93,7 @@ impl<R: Random32> State<R> {
     /// `generate_static_private_key()`.
     pub fn init(&mut self, static_private_key: Sensitive<PrivateKey>) {
         let hs = HandshakeState::new(
-            noise_protocol::patterns::noise_xx().clone(),
+            noise_protocol::patterns::noise_xx(),
             false, /* is_initiator = false; the app is the initiator */
             &b"Noise_XX_25519_ChaChaPoly_SHA256"[..],
             Some(static_private_key),
@@ -194,7 +194,7 @@ impl<R: Random32> State<R> {
                 pairing_verification_required: false,
                 receive,
                 ..
-            } => match receive.decrypt_vec(&msg) {
+            } => match receive.decrypt_vec(msg) {
                 Ok(r) => Ok(r),
                 Err(()) => Err(Error::Noise),
             },
@@ -221,7 +221,7 @@ impl<R: Random32> State<R> {
                 // Make space for result.
                 out.resize(start + encrypted_len, 0);
                 // This also adds the MAC.
-                send.encrypt(&msg, &mut out[start..]);
+                send.encrypt(msg, &mut out[start..]);
                 Ok(())
             }
             _ => Err(Error::WrongState),
@@ -258,19 +258,9 @@ mod tests {
     #[test]
     pub fn test_full() {
         use noise_protocol::DH;
-        let host_static_key = X25519::<MockRandom32>::genkey();
         let bb02_static_key = X25519::<MockRandom32>::genkey();
 
-        let mut host = HandshakeState::<MockRandom32>::new(
-            noise_protocol::patterns::noise_xx().clone(),
-            true,
-            &b"Noise_XX_25519_ChaChaPoly_SHA256"[..],
-            Some(host_static_key),
-            None,
-            None,
-            None,
-        );
-
+        let mut host = crate::testing::make_host();
         let mut bb02 = State::<MockRandom32>::Nothing;
         bb02.init(bb02_static_key);
 

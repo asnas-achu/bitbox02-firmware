@@ -1,4 +1,5 @@
 // Copyright 2020 Shift Cryptosecurity AG
+// Copyright 2020 Shift Crypto AG
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -11,6 +12,8 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+
+pub use bitbox02_sys::commander_error_t as Error;
 
 extern crate alloc;
 use alloc::vec::Vec;
@@ -40,4 +43,8 @@ pub fn commander(input: Vec<u8>) -> Vec<u8> {
         output_vec.set_len(output.len as _);
     };
     output_vec
+}
+
+pub fn states_can_call(request_tag: u16) -> bool {
+    unsafe { bitbox02_sys::commander_states_can_call(request_tag) }
 }

@@ -1,8 +1,14 @@
 /build/
 /build-*/
 /releases/temp/
-NOTES.md
 .vagrant/
+# LSP caches and local configs
+.clangd
+.cquery
+.ccls
+.ccls-cache
+compile_commands.json
+compile_flags.txt
 
 # gnu global
 /src/GPATH
@@ -14,7 +20,6 @@ NOTES.md
 bitbox02.egg-info
 /py/bitbox02/build
 /py/bitbox02/dist
-/py/bitbox02/.proto
 
 # Git backup files created on merge conflicts
 *_BACKUP_*

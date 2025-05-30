@@ -64,8 +64,6 @@ void util_uint8_to_hex(const uint8_t* in_bin, size_t in_len, char* out);
 
 #define BB_HEX_SIZE(in_bin) (sizeof((in_bin)) * 2 + 1)
 
-void util_reverse_bin(uint8_t* b, int len);
-
 void util_cleanup_str(char** str);
 #define UTIL_CLEANUP_STR(var) \
     char* __attribute__((__cleanup__(util_cleanup_str))) var##_clean __attribute__((unused)) = var;
@@ -161,5 +159,22 @@ typedef struct {
  * which might return true, false, or "not finished yet".
  */
 typedef enum { ASYNC_OP_TRUE, ASYNC_OP_FALSE, ASYNC_OP_NOT_READY } async_op_result_t;
+
+/**
+ * Formats the timestamp in the local timezone.
+ * @param[in] timestamp unix timestamp in seconds.
+ * @param[in] timezone_offset is added to the timestamp, timezone part.
+ * @param[in] date_only if true, only the date is formatted. If false, both date and time are
+ * formatted.
+ */
+void util_format_datetime(
+    uint32_t timestamp,
+    int32_t timezone_offset,
+    bool date_only,
+    char* out,
+    size_t out_size);
+
+/** Returns DIGITAL_BITBOX_VERSION_SHORT, e.g. "9.2.0".  */
+const char* util_version_short(void);
 
 #endif

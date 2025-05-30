@@ -20,6 +20,7 @@
 #include <btc_util.h>
 
 #include <apps/btc/btc_common.h>
+#include <apps/btc/btc_params.h>
 #include <keystore.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -37,536 +38,6 @@ static uint8_t _mock_bip39_seed[64] =
     "\x76\x77\x0a\xc7\xa0\xab\x2e\x2f\xea\x84\x0b\xa2\x76\x35\x06\xfa\x9c\x39\xde\x4d\xef\x27\xf6"
     "\xf8\xeb\xce\x36\x37\x02\xe9\x83\xe5\x49\xbd\x7d\xef\x14\xa0\x31\xbf\xdd";
 
-static void _test_btc_common_format_amount_invalid_params(void** state)
-{
-    char out[100] = {0};
-
-    assert_false(btc_common_format_amount(0, "", NULL, sizeof(out)));
-    for (size_t wrong_out_len = 0; wrong_out_len < 30; wrong_out_len++) {
-        assert_false(btc_common_format_amount(0, "", out, wrong_out_len));
-    }
-    assert_true(btc_common_format_amount(0, "", out, 31));
-}
-
-typedef struct {
-    uint64_t satoshi;
-    const char* out;
-} btc_format_test_t;
-
-static void _test_btc_common_format_amount(void** state)
-{
-    const btc_format_test_t tests[] = {
-        {0, "0 LOL"},
-        {1, "0.00000001 LOL"},
-        {2, "0.00000002 LOL"},
-        {10, "0.0000001 LOL"},
-        {15, "0.00000015 LOL"},
-        {20, "0.0000002 LOL"},
-        {300, "0.000003 LOL"},
-        {370, "0.0000037 LOL"},
-        {371, "0.00000371 LOL"},
-        {40000000000, "400 LOL"},
-        {4000000000, "40 LOL"},
-        {400000000, "4 LOL"},
-        {40000000, "0.4 LOL"},
-        {4000000, "0.04 LOL"},
-        {400000, "0.004 LOL"},
-        {40000, "0.0004 LOL"},
-        {4000, "0.00004 LOL"},
-        {400, "0.000004 LOL"},
-        {40, "0.0000004 LOL"},
-        {4, "0.00000004 LOL"},
-        {5432345, "0.05432345 LOL"},
-        {54323452, "0.54323452 LOL"},
-        {543234527, "5.43234527 LOL"},
-        {5432345270, "54.3234527 LOL"},
-        {54323452708, "543.23452708 LOL"},
-        {100000000, "1 LOL"},
-        {1234567800000001, "12345678.00000001 LOL"},
-        {0xffffffffffffffff, "184467440737.09551615 LOL"},
-        {0xffffffffffffffff - 5, "184467440737.0955161 LOL"},
-    };
-    for (size_t i = 0; i < sizeof(tests) / sizeof(btc_format_test_t); i++) {
-        const btc_format_test_t* test = &tests[i];
-        char out[100] = {0};
-        assert_true(btc_common_format_amount(test->satoshi, "LOL", out, sizeof(out)));
-        assert_string_equal(test->out, out);
-    }
-}
-
-// tests keypaths of len 3 - currently for p2wpkh-p2sh ad p2wpkh.
-static void _test_btc_common_is_valid_keypath_xpubs_len3(void** state)
-{
-    const uint32_t bip44_account = 0 + BIP32_INITIAL_HARDENED_CHILD;
-    const uint32_t bip44_coin = 1 + BIP32_INITIAL_HARDENED_CHILD;
-
-    // only p2wpkh-p2sh and p2wpkh are tested here.
-    const uint32_t valid_purposes[] = {
-        49 + BIP32_INITIAL_HARDENED_CHILD,
-        84 + BIP32_INITIAL_HARDENED_CHILD,
-    };
-    const BTCOutputType output_types[] = {
-        BTCPubRequest_XPubType_TPUB,
-        BTCPubRequest_XPubType_XPUB,
-        BTCPubRequest_XPubType_YPUB,
-        BTCPubRequest_XPubType_ZPUB,
-        BTCPubRequest_XPubType_VPUB,
-        BTCPubRequest_XPubType_UPUB,
-        BTCPubRequest_XPubType_CAPITAL_VPUB,
-        BTCPubRequest_XPubType_CAPITAL_ZPUB,
-    };
-    for (size_t purpose_idx = 0; purpose_idx < sizeof(valid_purposes) / sizeof(uint32_t);
-         purpose_idx++) {
-        for (size_t output_type_idx = 0;
-             output_type_idx < sizeof(output_types) / sizeof(BTCOutputType);
-             output_type_idx++) {
-            const uint32_t keypath[5] = {
-                valid_purposes[purpose_idx],
-                bip44_coin,
-                bip44_account,
-                0,
-                0,
-            };
-            assert_true(btc_common_is_valid_keypath_xpub(
-                output_types[output_type_idx], keypath, 3, bip44_coin));
-
-            { // invalid account
-                uint32_t invalid_keypath[3] = {
-                    valid_purposes[purpose_idx],
-                    bip44_coin,
-                    BIP32_INITIAL_HARDENED_CHILD - 1,
-                };
-                assert_false(btc_common_is_valid_keypath_xpub(
-                    output_types[output_type_idx], invalid_keypath, 3, bip44_coin));
-                // max 100 accounts
-                invalid_keypath[2] = BIP32_INITIAL_HARDENED_CHILD + 100;
-                assert_false(btc_common_is_valid_keypath_xpub(
-                    output_types[output_type_idx], invalid_keypath, 3, bip44_coin));
-            }
-            { // expected coin and keypath coin do not match
-                assert_false(btc_common_is_valid_keypath_xpub(
-                    output_types[output_type_idx], keypath, 4, 2 + BIP32_INITIAL_HARDENED_CHILD));
-            }
-
-            { // invalid keypath sizes
-                assert_false(btc_common_is_valid_keypath_xpub(
-                    output_types[output_type_idx], keypath, 2, bip44_coin));
-                assert_false(btc_common_is_valid_keypath_xpub(
-                    output_types[output_type_idx], keypath, 1, bip44_coin));
-                assert_false(btc_common_is_valid_keypath_xpub(
-                    output_types[output_type_idx], keypath, 0, bip44_coin));
-                assert_false(btc_common_is_valid_keypath_xpub(
-                    output_types[output_type_idx], keypath, 4, bip44_coin));
-                assert_false(btc_common_is_valid_keypath_xpub(
-                    output_types[output_type_idx], keypath, 5, bip44_coin));
-            }
-        }
-    }
-
-    { // invalid purposes
-        uint32_t keypath[] = {
-            44 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            bip44_account,
-        };
-        assert_false(
-            btc_common_is_valid_keypath_xpub(BTCPubRequest_XPubType_XPUB, keypath, 3, bip44_coin));
-        keypath[0] = 48 + BIP32_INITIAL_HARDENED_CHILD;
-        assert_false(
-            btc_common_is_valid_keypath_xpub(BTCPubRequest_XPubType_XPUB, keypath, 3, bip44_coin));
-        keypath[0] = 100 + BIP32_INITIAL_HARDENED_CHILD;
-        assert_false(
-            btc_common_is_valid_keypath_xpub(BTCPubRequest_XPubType_XPUB, keypath, 3, bip44_coin));
-    }
-}
-
-static void _test_btc_common_is_valid_keypath_xpubs_multisig_p2wsh(void** state)
-{
-    const uint32_t bip44_account = 0 + BIP32_INITIAL_HARDENED_CHILD;
-    const uint32_t bip44_coin = 1 + BIP32_INITIAL_HARDENED_CHILD;
-
-    const BTCOutputType output_types[] = {
-        BTCPubRequest_XPubType_TPUB,
-        BTCPubRequest_XPubType_XPUB,
-        BTCPubRequest_XPubType_YPUB,
-        BTCPubRequest_XPubType_ZPUB,
-        BTCPubRequest_XPubType_VPUB,
-        BTCPubRequest_XPubType_UPUB,
-        BTCPubRequest_XPubType_CAPITAL_VPUB,
-        BTCPubRequest_XPubType_CAPITAL_ZPUB,
-    };
-    for (size_t output_type_idx = 0; output_type_idx < sizeof(output_types) / sizeof(BTCOutputType);
-         output_type_idx++) {
-        const uint32_t keypath[5] = {
-            48 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            bip44_account,
-            2 + BIP32_INITIAL_HARDENED_CHILD,
-            0,
-        };
-        assert_true(btc_common_is_valid_keypath_xpub(
-            output_types[output_type_idx], keypath, 4, bip44_coin));
-
-        { // invalid account
-            uint32_t invalid_keypath[4] = {
-                48 + BIP32_INITIAL_HARDENED_CHILD,
-                bip44_coin,
-                BIP32_INITIAL_HARDENED_CHILD - 1,
-                2 + BIP32_INITIAL_HARDENED_CHILD,
-            };
-            assert_false(btc_common_is_valid_keypath_xpub(
-                output_types[output_type_idx], invalid_keypath, 4, bip44_coin));
-            // max 100 accounts
-            invalid_keypath[2] = BIP32_INITIAL_HARDENED_CHILD + 100;
-            assert_false(btc_common_is_valid_keypath_xpub(
-                output_types[output_type_idx], invalid_keypath, 4, bip44_coin));
-        }
-        { // expected coin and keypath coin do not match
-            assert_false(btc_common_is_valid_keypath_xpub(
-                output_types[output_type_idx], keypath, 4, 2 + BIP32_INITIAL_HARDENED_CHILD));
-        }
-
-        { // invalid script types
-            uint32_t invalid_keypath[4] = {
-                48 + BIP32_INITIAL_HARDENED_CHILD,
-                bip44_coin,
-                bip44_account,
-                0 + BIP32_INITIAL_HARDENED_CHILD,
-            };
-            assert_false(btc_common_is_valid_keypath_xpub(
-                output_types[output_type_idx], invalid_keypath, 4, bip44_coin));
-            invalid_keypath[3] = 1 + BIP32_INITIAL_HARDENED_CHILD;
-            assert_false(btc_common_is_valid_keypath_xpub(
-                output_types[output_type_idx], invalid_keypath, 4, bip44_coin));
-        }
-
-        { // invalid keypath sizes
-            assert_false(btc_common_is_valid_keypath_xpub(
-                output_types[output_type_idx], keypath, 3, bip44_coin));
-            assert_false(btc_common_is_valid_keypath_xpub(
-                output_types[output_type_idx], keypath, 2, bip44_coin));
-            assert_false(btc_common_is_valid_keypath_xpub(
-                output_types[output_type_idx], keypath, 1, bip44_coin));
-            assert_false(btc_common_is_valid_keypath_xpub(
-                output_types[output_type_idx], keypath, 0, bip44_coin));
-            assert_false(btc_common_is_valid_keypath_xpub(
-                output_types[output_type_idx], keypath, 5, bip44_coin));
-        }
-    }
-
-    { // invalid purposes
-        uint32_t keypath[] = {
-            44 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            bip44_account,
-        };
-        assert_false(
-            btc_common_is_valid_keypath_xpub(BTCPubRequest_XPubType_XPUB, keypath, 4, bip44_coin));
-        keypath[0] = 49 + BIP32_INITIAL_HARDENED_CHILD;
-        assert_false(
-            btc_common_is_valid_keypath_xpub(BTCPubRequest_XPubType_XPUB, keypath, 4, bip44_coin));
-        keypath[0] = 100 + BIP32_INITIAL_HARDENED_CHILD;
-        assert_false(
-            btc_common_is_valid_keypath_xpub(BTCPubRequest_XPubType_XPUB, keypath, 4, bip44_coin));
-    }
-}
-
-static void _test_btc_common_is_valid_keypath_address_simple(void** state)
-{
-    const uint32_t bip44_account = 99 + BIP32_INITIAL_HARDENED_CHILD;
-    const uint32_t bip44_coin = 1 + BIP32_INITIAL_HARDENED_CHILD;
-    { // valid p2wpkh-p2sh; receive
-        const uint32_t keypath[] = {
-            49 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            bip44_account,
-            0,
-            0,
-        };
-        assert_true(btc_common_is_valid_keypath_address_simple(
-            BTCScriptConfig_SimpleType_P2WPKH_P2SH, keypath, 5, bip44_coin));
-    }
-    { // valid p2wpkh-p2sh; receive on high address
-        const uint32_t keypath[] = {
-            49 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            bip44_account,
-            0,
-            9999,
-        };
-        assert_true(btc_common_is_valid_keypath_address_simple(
-            BTCScriptConfig_SimpleType_P2WPKH_P2SH, keypath, 5, bip44_coin));
-    }
-
-    { // invalid p2wpkh-p2sh; receive on too high address
-        const uint32_t keypath[] = {
-            49 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            bip44_account,
-            0,
-            10000,
-        };
-        assert_false(btc_common_is_valid_keypath_address_simple(
-            BTCScriptConfig_SimpleType_P2WPKH_P2SH, keypath, 5, bip44_coin));
-    }
-    { // valid p2wpkh-p2sh; change
-        const uint32_t keypath[] = {
-            49 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            bip44_account,
-            1,
-            0,
-        };
-        assert_true(btc_common_is_valid_keypath_address_simple(
-            BTCScriptConfig_SimpleType_P2WPKH_P2SH, keypath, 5, bip44_coin));
-    }
-
-    { // valid p2wpkh-p2sh; invalid bip44 change values
-        uint32_t keypath[] = {
-            49 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            bip44_account,
-            2,
-            0,
-        };
-        assert_false(btc_common_is_valid_keypath_address_simple(
-            BTCScriptConfig_SimpleType_P2WPKH_P2SH, keypath, 5, bip44_coin));
-        keypath[3] = 0 + BIP32_INITIAL_HARDENED_CHILD;
-        assert_false(btc_common_is_valid_keypath_address_simple(
-            BTCScriptConfig_SimpleType_P2WPKH_P2SH, keypath, 5, bip44_coin));
-        keypath[3] = 1 + BIP32_INITIAL_HARDENED_CHILD;
-        assert_false(btc_common_is_valid_keypath_address_simple(
-            BTCScriptConfig_SimpleType_P2WPKH_P2SH, keypath, 5, bip44_coin));
-    }
-    { // invalid p2wpkh-p2sh; wrong purpose
-        const uint32_t keypath[] = {
-            84 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            bip44_account,
-            0,
-            0,
-        };
-        assert_false(btc_common_is_valid_keypath_address_simple(
-            BTCScriptConfig_SimpleType_P2WPKH_P2SH, keypath, 5, bip44_coin));
-    }
-    { // invalid p2wpkh-p2sh; account too high
-        const uint32_t keypath[] = {
-            49 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            100 + BIP32_INITIAL_HARDENED_CHILD,
-            0,
-            0,
-        };
-        assert_false(btc_common_is_valid_keypath_address_simple(
-            BTCScriptConfig_SimpleType_P2WPKH_P2SH, keypath, 5, bip44_coin));
-    }
-    { // invalid p2wpkh-p2sh; account too low
-        const uint32_t keypath[] = {
-            49 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            BIP32_INITIAL_HARDENED_CHILD - 1,
-            0,
-            0,
-        };
-        assert_false(btc_common_is_valid_keypath_address_simple(
-            BTCScriptConfig_SimpleType_P2WPKH_P2SH, keypath, 5, bip44_coin));
-    }
-    { // invalid p2wpkh-p2sh; expected coin mismatch
-        const uint32_t keypath[] = {
-            49 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            bip44_account,
-            0,
-            0,
-        };
-        assert_false(btc_common_is_valid_keypath_address_simple(
-            BTCScriptConfig_SimpleType_P2WPKH_P2SH, keypath, 5, bip44_coin + 1));
-    }
-    { // valid p2wpkh
-        const uint32_t keypath[] = {
-            84 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            bip44_account,
-            0,
-            0,
-        };
-        assert_true(btc_common_is_valid_keypath_address_simple(
-            BTCScriptConfig_SimpleType_P2WPKH, keypath, 5, bip44_coin));
-    }
-    { // invalid p2wpkh; wrong purpose
-        const uint32_t keypath[] = {
-            49 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            bip44_account,
-            0,
-            0,
-        };
-        assert_false(btc_common_is_valid_keypath_address_simple(
-            BTCScriptConfig_SimpleType_P2WPKH, keypath, 5, bip44_coin));
-    }
-}
-
-static void _test_btc_common_is_valid_keypath_address_multisig_p2wsh(void** state)
-{
-    const uint32_t bip44_coin = 1 + BIP32_INITIAL_HARDENED_CHILD;
-    { // valid
-        uint32_t keypath[] = {
-            48 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            0 + BIP32_INITIAL_HARDENED_CHILD,
-            2 + BIP32_INITIAL_HARDENED_CHILD,
-            0,
-            0,
-        };
-
-        assert_true(btc_common_is_valid_keypath_address_multisig_p2wsh(keypath, 6, bip44_coin));
-    }
-    { // too short
-        uint32_t keypath[] = {
-            48 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            0 + BIP32_INITIAL_HARDENED_CHILD,
-            2 + BIP32_INITIAL_HARDENED_CHILD,
-            0,
-        };
-
-        assert_false(btc_common_is_valid_keypath_address_multisig_p2wsh(keypath, 5, bip44_coin));
-    }
-    { // too long
-        uint32_t keypath[] = {
-            48 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            0 + BIP32_INITIAL_HARDENED_CHILD,
-            2 + BIP32_INITIAL_HARDENED_CHILD,
-            0,
-            0,
-            0,
-        };
-
-        assert_false(btc_common_is_valid_keypath_address_multisig_p2wsh(keypath, 7, bip44_coin));
-    }
-
-    { // wrong purpose
-        uint32_t keypath[] = {
-            49 + BIP32_INITIAL_HARDENED_CHILD, // <- wrong
-            bip44_coin,
-            0 + BIP32_INITIAL_HARDENED_CHILD,
-            2 + BIP32_INITIAL_HARDENED_CHILD,
-            0,
-            0,
-        };
-
-        assert_false(btc_common_is_valid_keypath_address_multisig_p2wsh(keypath, 6, bip44_coin));
-    }
-    { // unhardened account
-        uint32_t keypath[] = {
-            48 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            0, // <- wrong
-            2 + BIP32_INITIAL_HARDENED_CHILD,
-            0,
-            0,
-        };
-
-        assert_false(btc_common_is_valid_keypath_address_multisig_p2wsh(keypath, 6, bip44_coin));
-    }
-    { // account too high
-        uint32_t keypath[] = {
-            48 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            100 + BIP32_INITIAL_HARDENED_CHILD, // <- wrong
-            2 + BIP32_INITIAL_HARDENED_CHILD,
-            0,
-            0,
-        };
-
-        assert_false(btc_common_is_valid_keypath_address_multisig_p2wsh(keypath, 6, bip44_coin));
-    }
-    { // wrong change
-        uint32_t keypath[] = {
-            48 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            0 + BIP32_INITIAL_HARDENED_CHILD,
-            2 + BIP32_INITIAL_HARDENED_CHILD,
-            2, // <- wrong
-            0,
-        };
-
-        assert_false(btc_common_is_valid_keypath_address_multisig_p2wsh(keypath, 6, bip44_coin));
-    }
-    { // address too high
-        uint32_t keypath[] = {
-            48 + BIP32_INITIAL_HARDENED_CHILD,
-            bip44_coin,
-            0 + BIP32_INITIAL_HARDENED_CHILD,
-            2 + BIP32_INITIAL_HARDENED_CHILD,
-            0,
-            10000, // <- wrong
-        };
-
-        assert_false(btc_common_is_valid_keypath_address_multisig_p2wsh(keypath, 6, bip44_coin));
-    }
-}
-
-static void _test_btc_common_encode_xpub(void** state)
-{
-    struct ext_key xpub = {0};
-    assert_int_equal(
-        bip32_key_from_seed(
-            (const unsigned char*)"seedseedseedseed",
-            BIP32_ENTROPY_LEN_128,
-            BIP32_VER_MAIN_PRIVATE,
-            BIP32_FLAG_SKIP_HASH,
-            &xpub),
-        WALLY_OK);
-    assert_int_equal(bip32_key_strip_private_key(&xpub), WALLY_OK);
-    char out[XPUB_ENCODED_LEN] = {0};
-    assert_false(btc_common_encode_xpub(&xpub, BTCPubRequest_XPubType_XPUB, out, 110));
-
-    assert_true(btc_common_encode_xpub(&xpub, BTCPubRequest_XPubType_TPUB, out, sizeof(out)));
-    assert_string_equal(
-        out,
-        "tpubD6NzVbkrYhZ4X8SrpdvxUfkKsPg5iSLHQqmQ2e7MGczVsJskvL4uD62ckffe8zi4BVtbZXRCsVDythz1eNN3fN"
-        "S2A14YakBkWLBbyJiVFQ9");
-    assert_true(btc_common_encode_xpub(&xpub, BTCPubRequest_XPubType_XPUB, out, sizeof(out)));
-    assert_string_equal(
-        out,
-        "xpub661MyMwAqRbcFLG1NSwsGkQxYGaRj3qDsDB6g64CviEc82D3r7Dp4eMnWdarcVkpPbMgwwuLLPPwCXVQFWWomv"
-        "yj6QKEuDXWvNbCDF98tgM");
-    assert_true(btc_common_encode_xpub(&xpub, BTCPubRequest_XPubType_YPUB, out, sizeof(out)));
-    assert_string_equal(
-        out,
-        "ypub6QqdH2c5z7966dT8CojVUqWTiEisffpinKhKTUx6JicVB82H6mPNgi1vXqYScQQjoEUVhRVto3kV5p6xyCvpaA"
-        "fKxk1fV8M1C6eqbq4wvip");
-    assert_true(btc_common_encode_xpub(&xpub, BTCPubRequest_XPubType_ZPUB, out, sizeof(out)));
-    assert_string_equal(
-        out,
-        "zpub6jftahH18ngZwveF3AX7gvbxtCsKcHpDhSDYEsqygizNEDqWMRYwJmg4Z3W2cK4fCsbJSu6TFi72y6iXguLqNQ"
-        "Lvq5i653AVTpiUzQXvTSr");
-    assert_true(btc_common_encode_xpub(&xpub, BTCPubRequest_XPubType_VPUB, out, sizeof(out)));
-    assert_string_equal(
-        out,
-        "vpub5SLqN2bLY4WeYjsmhjNcraDxCLHXqorE2z8f7JGSAhUr1pabLntgpX3WUDfgcgSyaK85SziDR4gqRxGGp7gnBT"
-        "cXMivPjPtYNvTuS6sWM3J");
-    assert_true(btc_common_encode_xpub(&xpub, BTCPubRequest_XPubType_UPUB, out, sizeof(out)));
-    assert_string_equal(
-        out,
-        "upub57Wa4MvRPNyAhSgesNazeV8T2N95uBrj7scSKuNYnh6xximN68j8CTPNT1i6cmo4Ag1GhX7exQLHYfei6RGmPD"
-        "vvVPDy9V547CQG3b2p2sZ");
-    assert_true(
-        btc_common_encode_xpub(&xpub, BTCPubRequest_XPubType_CAPITAL_VPUB, out, sizeof(out)));
-    assert_string_equal(
-        out,
-        "Vpub5dEvVGKn7251yK39ePqbgeZkv8Ko4AXpMFnL2ZXyYUKFe19W7CGxuduSGvdAB7fsonC4KaiLJH5LZ7t37LqjKw"
-        "jCCC2o8oMYGejn221hXB7");
-    assert_true(
-        btc_common_encode_xpub(&xpub, BTCPubRequest_XPubType_CAPITAL_ZPUB, out, sizeof(out)));
-    assert_string_equal(
-        out,
-        "Zpub6vZyhw1ShkEwNVocypz6WzwmbzuapeVp1hsDA97X4VpmrQQR7pwDPtXzMkTWAkHZSLfHKV6a8vVY6GLHz8VnWt"
-        "TbfYpVUSdVMYzMaJxms8u");
-}
-
 typedef struct {
     uint32_t threshold;
     size_t xpubs_count;
@@ -575,6 +46,46 @@ typedef struct {
     uint32_t keypath_address;
     const char* expected_script_hex;
 } test_case_redeemscript_multisig_p2wsh;
+
+static void _test_btc_common_address_from_payload(void** state)
+{
+    const app_btc_coin_params_t* params_btc = app_btc_params_get(BTCCoin_BTC);
+    const app_btc_coin_params_t* params_ltc = app_btc_params_get(BTCCoin_LTC);
+    char addr[100] = {0};
+
+    // Taproot addresses, test vectors from
+    // https://github.com/bitcoin/bips/blob/fb5bd37d0cdec14b47c45fda7aba4f7e8f801690/bip-0086.mediawiki#Test_vectors
+    { // First receiving address
+        const uint8_t payload[32] =
+            "\xa6\x08\x69\xf0\xdb\xcf\x1d\xc6\x59\xc9\xce\xcb\xaf\x80\x50\x13\x5e\xa9\xe8\xcd\xc4"
+            "\x87\x05\x3f\x1d\xc6\x88\x09\x49\xdc\x68\x4c";
+        assert_false(btc_common_address_from_payload(
+            params_ltc, BTCOutputType_P2TR, payload, sizeof(payload), addr, sizeof(addr)));
+        assert_true(btc_common_address_from_payload(
+            params_btc, BTCOutputType_P2TR, payload, sizeof(payload), addr, sizeof(addr)));
+        assert_string_equal(addr, "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr");
+    }
+    { // Second receiving address
+        const uint8_t payload[32] =
+            "\xa8\x2f\x29\x94\x4d\x65\xb8\x6a\xe6\xb5\xe5\xcc\x75\xe2\x94\xea\xd6\xc5\x93\x91\xa1"
+            "\xed\xc5\xe0\x16\xe3\x49\x8c\x67\xfc\x7b\xbb";
+        assert_false(btc_common_address_from_payload(
+            params_ltc, BTCOutputType_P2TR, payload, sizeof(payload), addr, sizeof(addr)));
+        assert_true(btc_common_address_from_payload(
+            params_btc, BTCOutputType_P2TR, payload, sizeof(payload), addr, sizeof(addr)));
+        assert_string_equal(addr, "bc1p4qhjn9zdvkux4e44uhx8tc55attvtyu358kutcqkudyccelu0was9fqzwh");
+    }
+    { // First change address
+        const uint8_t payload[32] =
+            "\x88\x2d\x74\xe5\xd0\x57\x2d\x5a\x81\x6c\xef\x00\x41\xa9\x6b\x6c\x1d\xe8\x32\xf6\xf9"
+            "\x67\x6d\x96\x05\xc4\x4d\x5e\x9a\x97\xd3\xdc";
+        assert_false(btc_common_address_from_payload(
+            params_ltc, BTCOutputType_P2TR, payload, sizeof(payload), addr, sizeof(addr)));
+        assert_true(btc_common_address_from_payload(
+            params_btc, BTCOutputType_P2TR, payload, sizeof(payload), addr, sizeof(addr)));
+        assert_string_equal(addr, "bc1p3qkhfews2uk44qtvauqyr2ttdsw7svhkl9nkm9s9c3x4ax5h60wqwruhk7");
+    }
+}
 
 static void _test_btc_common_pkscript_from_multisig(void** state)
 {
@@ -753,7 +264,7 @@ static XPub _derive_our_xpub(const uint32_t* keypath, size_t keypath_len)
 
 static void _test_btc_common_multisig_is_valid(void** state)
 {
-    mock_state(_mock_seed, _mock_bip39_seed);
+    keystore_mock_unlocked(_mock_seed, sizeof(_mock_seed), _mock_bip39_seed);
 
     const uint32_t expected_coin = 1 + BIP32_INITIAL_HARDENED_CHILD;
     const uint32_t keypath[4] = {
@@ -777,11 +288,11 @@ static void _test_btc_common_multisig_is_valid(void** state)
         "CugjeksHSbyZT7rq38VQF";
     multisig.xpubs[multisig.our_xpub_index] = btc_util_parse_xpub(our_xpub);
 
-    mock_state(_mock_seed, NULL);
+    keystore_mock_unlocked(_mock_seed, sizeof(_mock_seed), NULL);
     assert_false(btc_common_multisig_is_valid(
         &multisig, keypath, sizeof(keypath) / sizeof(uint32_t), expected_coin));
 
-    mock_state(_mock_seed, _mock_bip39_seed);
+    keystore_mock_unlocked(_mock_seed, sizeof(_mock_seed), _mock_bip39_seed);
 
     // ok
     assert_true(btc_common_multisig_is_valid(
@@ -923,47 +434,194 @@ print(hashlib.sha256(b''.join(msg)).hexdigest())
 
     uint8_t hash[SHA256_LEN];
 
-    assert_true(btc_common_multisig_hash(BTCCoin_BTC, &multisig, keypath, 4, hash));
+    assert_true(btc_common_multisig_hash_unsorted(BTCCoin_BTC, &multisig, keypath, 4, hash));
     assert_memory_equal(
         hash,
         "\xb0\x26\x7f\xbb\x26\xba\x0e\x74\xba\xd8\x25\xc9\x87\x94\x9f\x58\xba\x22\xaa\x75\xf6\x3b"
         "\x53\x99\x86\xdd\x93\x76\x07\xbb\x4d\xc3",
         sizeof(hash));
 
-    assert_true(btc_common_multisig_hash(BTCCoin_TBTC, &multisig, keypath, 4, hash));
+    assert_true(btc_common_multisig_hash_unsorted(BTCCoin_TBTC, &multisig, keypath, 4, hash));
     assert_memory_equal(
         hash,
         "\x38\x00\xcb\x87\xa1\xe3\x46\xeb\x4a\x61\xe2\x5c\x47\x75\xe6\x63\xf6\x13\x09\x0a\xa2\xbf"
         "\x3f\xdd\xb0\x57\x46\x2d\x17\x4b\x56\xef",
         sizeof(hash));
 
-    assert_true(btc_common_multisig_hash(BTCCoin_LTC, &multisig, keypath, 4, hash));
+    assert_true(btc_common_multisig_hash_unsorted(BTCCoin_LTC, &multisig, keypath, 4, hash));
     assert_memory_equal(
         hash,
         "\x6c\xf1\x81\xd3\xe1\x31\xea\xfe\xfd\x42\x58\x08\x4e\x5e\x48\x36\x6a\x32\xd5\x9b\xe8\x0a"
         "\x0a\xfb\x13\x34\x55\x89\x29\x4c\xcf\x2d",
         sizeof(hash));
 
-    assert_true(btc_common_multisig_hash(BTCCoin_TLTC, &multisig, keypath, 4, hash));
+    assert_true(btc_common_multisig_hash_unsorted(BTCCoin_TLTC, &multisig, keypath, 4, hash));
     assert_memory_equal(
         hash,
         "\x0e\x5e\xe1\xd1\x8a\x74\xd2\x2c\xf7\xe3\x25\x5a\x35\x29\xb9\xa4\x53\xe9\xb0\x80\x00\x5c"
         "\xa0\xbd\x88\x6f\x6d\xec\xf9\xe4\xb8\x45",
         sizeof(hash));
 
-    assert_false(btc_common_multisig_hash(_BTCCoin_MAX + 1, &multisig, keypath, 4, hash));
+    BTCScriptConfig_Multisig multisig_p2sh = multisig;
+    multisig_p2sh.script_type = BTCScriptConfig_Multisig_ScriptType_P2WSH_P2SH;
+    assert_true(btc_common_multisig_hash_unsorted(BTCCoin_BTC, &multisig_p2sh, keypath, 4, hash));
+    assert_memory_equal(
+        hash,
+        "\x24\x51\x31\x14\xc3\x6f\x5c\x1f\x82\xd7\xb3\x0c\x14\x31\xfa\xd2\x48\xd0\x62\xdf\xa1\x33"
+        "\xd0\xf5\x2c\xa8\x57\x08\xb5\xa3\xfc\x2c",
+        sizeof(hash));
+
+    assert_false(btc_common_multisig_hash_unsorted(_BTCCoin_MAX + 1, &multisig, keypath, 4, hash));
+
+    // Test that the hash is correct, and the same for all xpubs permutations if xpubs sort is
+    // enabled.
+
+    // clang-format off
+    // Generated with the help of:
+    // import pprint, itertools; pprint.pprint(list(itertools.permutations(xpubs, len(xpubs))))
+    const char* permutations[24][4] = {
+        {
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+        }, {
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+        }, {
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+        }, {
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+        }, {
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+        }, {
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+        }, {
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+        }, {
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+        }, {
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+        }, {
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+        }, {
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+        }, {
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+        }, {
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+        }, {
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+        }, {
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+        }, {
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+        }, {
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+        }, {
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+        }, {
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+        }, {
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+        }, {
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+        }, {
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+        }, {
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+        }, {
+            "xpub6EKzE8gaKnHbQ2HcBFXqBrnFc8LCjSUYs7x6iSh8CZNeM9EG6GzSCPTnmEKp4uHxiWZnXW7k3VDbtvPVp9B3JX3ZQM58BPSa3dPr47BU3Me",
+            "xpub6CSYrpTrpg21tLhTfvDBRKjfgz6EjC3UYoS9ZtUaoyc3XDqLAEi5SnKALd4gcPpfmbFxHWYJDuFbTwyivqNQc5PgZXv4yJECu8fjnxEKeRn",
+            "xpub6EMfjyGVUvwhpc3WKN1zXhMFGKJGMaSBPqbja4tbGoYvRBSXeTBCaqrRDjcuGTcaY95JrrAnQvDG3pdQPdtnYUCugjeksHSbyZT7rq38VQF",
+            "xpub6FMWuwbCA9KhoRzAMm63ZhLspk5S2DM5sePo8J8mQhcS1xyMbAqnc7Q7UescVEVFCS6qBMQLkEJWQ9Z3aDPgBov5nFUYxsJhwumsxM4npSo",
+        }
+    };
+    // clang-format on
+
+    multisig.xpubs_count = 4;
+    for (int i = 0; i < 24; i++) {
+        for (int xpub_index = 0; xpub_index < 4; xpub_index++) {
+            multisig.xpubs[xpub_index] = btc_util_parse_xpub(permutations[i][xpub_index]);
+        }
+        assert_true(btc_common_multisig_hash_sorted(BTCCoin_BTC, &multisig, keypath, 4, hash));
+        assert_memory_equal(
+            hash,
+            "\xe0\x90\x11\x23\x2d\x85\xb4\x9a\x9f\xd5\xb8\x3d\x6b\xef\x42\xff\x60\xa5\x0b\x69\xb5"
+            "\x62\x18\x33\x3c\xb6\x1d\x93\xc1\x56\x7f\xbe",
+            sizeof(hash));
+    }
 }
 
 int main(void)
 {
     const struct CMUnitTest tests[] = {
-        cmocka_unit_test(_test_btc_common_format_amount_invalid_params),
-        cmocka_unit_test(_test_btc_common_format_amount),
-        cmocka_unit_test(_test_btc_common_is_valid_keypath_xpubs_len3),
-        cmocka_unit_test(_test_btc_common_is_valid_keypath_xpubs_multisig_p2wsh),
-        cmocka_unit_test(_test_btc_common_is_valid_keypath_address_simple),
-        cmocka_unit_test(_test_btc_common_is_valid_keypath_address_multisig_p2wsh),
-        cmocka_unit_test(_test_btc_common_encode_xpub),
+        cmocka_unit_test(_test_btc_common_address_from_payload),
         cmocka_unit_test(_test_btc_common_pkscript_from_multisig),
         cmocka_unit_test(_test_btc_common_pkscript_from_multisig_unhappy),
         cmocka_unit_test(_test_btc_common_multisig_is_valid),

@@ -89,6 +89,15 @@ typedef struct {
     // Show last character instead of asterisk. Applies only if `hide` is true.
     bool show_last_character;
 
+    // If the title should be drawn at the top of the screen. If true, the title is always
+    // visible. If false, the title is rendered in the center, and hidden as soon as the user starts
+    // typing.
+    bool title_on_top;
+
+    // If false, the cancel button is a cross. If true, the cancel button is rendered as a back
+    // button.
+    bool cancel_is_backbutton;
+
     component_t* title_component;
     component_t* trinary_char_component;
     component_t* confirm_component;
@@ -143,9 +152,10 @@ static void _render(component_t* component)
     data_t* data = (data_t*)component->data;
     bool confirm_gesture_active =
         data->can_confirm && data->longtouch && confirm_gesture_is_active(data->confirm_component);
-    bool show_title = data->string_index == 0 &&
-                      !trinary_input_char_in_progress(data->trinary_char_component) &&
-                      !confirm_gesture_active;
+    // show title (if in center)?
+    bool show_title =
+        (data->string_index == 0 && !trinary_input_char_in_progress(data->trinary_char_component) &&
+         !confirm_gesture_active);
 
     UG_S16 string_x = data->start_x;
 
@@ -161,7 +171,7 @@ static void _render(component_t* component)
         uint8_t string_y = STRING_POS_Y;
 
         if (i == data->string_index &&
-            (confirm_gesture_active || show_title || blink ||
+            (confirm_gesture_active || (!data->title_on_top && show_title) || blink ||
              trinary_input_char_alphabet_is_empty(data->trinary_char_component))) {
             // Don't show trailing char during confirm, to make it clear
             // that it is not part of the pw.
@@ -216,7 +226,7 @@ static void _render(component_t* component)
         data->cancel_component->disabled = true;
     }
     if (!confirm_gesture_active) {
-        if (data->string_index != 0 ||
+        if (data->cancel_is_backbutton || data->string_index != 0 ||
             trinary_input_char_in_progress(data->trinary_char_component)) {
             data->left_arrow_component->disabled = false;
             data->left_arrow_component->f->render(data->left_arrow_component);
@@ -230,9 +240,34 @@ static void _render(component_t* component)
         data->trinary_char_component->disabled = false;
         data->trinary_char_component->f->render(data->trinary_char_component);
     }
-    if (show_title) {
+    if (data->title_on_top || show_title) {
         data->title_component->f->render(data->title_component);
     }
+}
+
+// if the current input uniquely identifies a word from the wordlist by prefix, we autocomplete the
+// word.
+static void _maybe_autocomplete(component_t* trinary_input_string)
+{
+    data_t* data = (data_t*)trinary_input_string->data;
+    if (data->wordlist == NULL) {
+        return;
+    }
+    // initial value means no word was found yet.
+    size_t found_word_idx = data->wordlist_size;
+    for (size_t word_idx = 0; word_idx < data->wordlist_size; word_idx++) {
+        const char* word = data->wordlist[word_idx];
+        bool is_prefix = strncmp(data->string, word, data->string_index) == 0;
+        if (is_prefix) {
+            if (found_word_idx != data->wordlist_size) {
+                // Not unique.
+                return;
+            }
+            found_word_idx = word_idx;
+        }
+    }
+    data->string_index =
+        snprintf(data->string, sizeof(data->string), "%s", data->wordlist[found_word_idx]);
 }
 
 static void _set_alphabet(component_t* trinary_input_string)
@@ -324,6 +359,13 @@ static void _on_event(const event_t* event, component_t* component)
             _set_alphabet(component);
             break;
         }
+        if (data->string_index == 0) {
+            // Back button is cancel.
+            if (data->cancel_cb != NULL) {
+                data->cancel_cb(data->cancel_callback_param);
+            }
+            return;
+        }
         // Move cursor backward and display preceeding character
         if (data->string_index > 0) {
             data->string_index--;
@@ -367,6 +409,7 @@ static void _letter_chosen(component_t* trinary_char, char chosen)
     data->string_index++;
     data->string[data->string_index] = '\0';
     data->show_last_character = true;
+    _maybe_autocomplete(trinary_input_string);
     _set_alphabet(trinary_input_string);
     _set_can_confirm(trinary_input_string);
     UG_S16 string_width = _constant_string_width(trinary_input_string);
@@ -389,13 +432,8 @@ static const component_functions_t component_functions = {
 
 /********************************** Create Instance **********************************/
 
-static component_t* _create(
-    const char* title,
-    const char* const* wordlist,
-    size_t wordlist_size,
-    bool hide,
-    bool special_chars,
-    bool longtouch,
+component_t* trinary_input_string_create(
+    const trinary_input_string_params_t* params,
     void (*confirm_cb)(const char* input, void* param),
     void* confirm_callback_param,
     void (*cancel_cb)(void* param),
@@ -416,10 +454,11 @@ static component_t* _create(
     data->confirm_callback_param = confirm_callback_param;
     data->cancel_cb = cancel_cb;
     data->cancel_callback_param = cancel_callback_param;
-    data->wordlist = wordlist;
-    data->wordlist_size = wordlist_size;
-    data->hide = hide;
-    data->longtouch = longtouch;
+    data->wordlist = params->wordlist;
+    data->wordlist_size = params->wordlist_size;
+    data->hide = params->hide;
+    data->longtouch = params->longtouch;
+    data->cancel_is_backbutton = params->cancel_is_backbutton;
 
     data->target_x = STRING_POS_X_START;
     data->start_x = data->target_x;
@@ -439,16 +478,18 @@ static component_t* _create(
     data->left_arrow_component = left_arrow_create(top_slider, component);
     ui_util_add_sub_component(component, data->left_arrow_component);
 
-    data->confirm_component = confirm_button_create(longtouch, ICON_BUTTON_CHECK);
+    data->confirm_component = confirm_button_create(params->longtouch, ICON_BUTTON_CHECK);
     ui_util_add_sub_component(component, data->confirm_component);
 
-    if (wordlist == NULL) {
+    if (params->wordlist == NULL) {
         data->keyboard_switch_component =
-            keyboard_switch_create(top_slider, special_chars, component);
+            keyboard_switch_create(top_slider, params->special_chars, component);
         ui_util_add_sub_component(component, data->keyboard_switch_component);
     }
 
-    data->title_component = label_create(title, NULL, CENTER, component);
+    data->title_on_top = params->wordlist != NULL;
+    data->title_component =
+        label_create(params->title, NULL, data->title_on_top ? CENTER_TOP : CENTER, component);
     ui_util_add_sub_component(component, data->title_component);
 
     data->trinary_char_component = trinary_input_char_create(_letter_chosen, component);
@@ -459,48 +500,19 @@ static component_t* _create(
     return component;
 }
 
-component_t* trinary_input_string_create_wordlist(
-    const char* title,
-    const char* const* wordlist,
-    size_t wordlist_size,
-    void (*confirm_cb)(const char* input, void* param),
-    void* confirm_callback_param,
-    void (*cancel_cb)(void* param),
-    void* cancel_callback_param)
+void trinary_input_string_set_input(component_t* trinary_input_string, const char* word)
 {
-    if (wordlist == NULL) {
-        Abort("trinary_input_string_\ncreate_wordlist");
+    data_t* data = (data_t*)trinary_input_string->data;
+    if (data->wordlist == NULL) {
+        return;
     }
-    return _create(
-        title,
-        wordlist,
-        wordlist_size,
-        false,
-        false,
-        false,
-        confirm_cb,
-        confirm_callback_param,
-        cancel_cb,
-        cancel_callback_param);
-}
-
-component_t* trinary_input_string_create_password(
-    const char* title,
-    bool special_chars,
-    void (*confirm_cb)(const char* input, void* param),
-    void* confirm_callback_param,
-    void (*cancel_cb)(void* param),
-    void* cancel_callback_param)
-{
-    return _create(
-        title,
-        NULL,
-        0,
-        true,
-        special_chars,
-        true,
-        confirm_cb,
-        confirm_callback_param,
-        cancel_cb,
-        cancel_callback_param);
+    for (size_t i = 0; i < data->wordlist_size; i++) {
+        if (STREQ(data->wordlist[i], word)) {
+            data->string_index = snprintf(data->string, sizeof(data->string), "%s", word);
+            _set_alphabet(trinary_input_string);
+            _set_can_confirm(trinary_input_string);
+            return;
+        }
+    }
+    Abort("trinary_input_string_set_input");
 }

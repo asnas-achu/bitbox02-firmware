@@ -16,12 +16,32 @@
 pub mod ascii;
 pub mod bip32;
 pub mod c_types;
+pub mod decimal;
 pub mod name;
+
+// for `format!`
+#[macro_use]
+extern crate alloc;
 
 /// Guaranteed to wipe the provided buffer
 pub fn zero(dst: &mut [u8]) {
     for p in dst {
         unsafe { core::ptr::write_volatile(p, 0) };
+    }
+}
+
+/// Survive forces T to live at least as long as lifetme 'a.
+pub struct Survive<'a, T: 'a> {
+    pub data: T,
+    phantom: core::marker::PhantomData<&'a T>,
+}
+
+impl<'a, T> Survive<'a, T> {
+    pub fn new(data: T) -> Self {
+        Survive {
+            data,
+            phantom: core::marker::PhantomData,
+        }
     }
 }
 

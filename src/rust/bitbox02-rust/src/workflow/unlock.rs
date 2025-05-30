@@ -13,17 +13,19 @@
 // limitations under the License.
 
 use crate::workflow::confirm;
-use crate::workflow::password_enter::password_enter;
+use crate::workflow::password;
 use crate::workflow::status::status;
+use bitbox02::input::SafeInputString;
 use bitbox02::keystore;
-use bitbox02::password::Password;
+
+pub use password::CanCancel;
 
 /// Confirm the entered mnemonic passphrase with the user. Returns true if the user confirmed it,
 /// false if the user rejected it.
-async fn confirm_mnemonic_passphrase(passphrase: &str) -> bool {
+async fn confirm_mnemonic_passphrase(passphrase: &str) -> Result<(), confirm::UserAbort> {
     // Accept empty passphrase without confirmation.
     if passphrase.is_empty() {
-        return true;
+        return Ok(());
     }
 
     let params = confirm::Params {
@@ -34,10 +36,7 @@ async fn confirm_mnemonic_passphrase(passphrase: &str) -> bool {
         ..Default::default()
     };
 
-    if !confirm::confirm(&params).await {
-        // Can't happen because accept_only = true.
-        return false;
-    }
+    confirm::confirm(&params).await?;
 
     let params = confirm::Params {
         title: "Confirm",
@@ -51,19 +50,65 @@ async fn confirm_mnemonic_passphrase(passphrase: &str) -> bool {
     confirm::confirm(&params).await
 }
 
+pub enum UnlockError {
+    UserAbort,
+    IncorrectPassword,
+    Generic,
+}
+
+impl core::convert::From<super::cancel::Error> for UnlockError {
+    fn from(_error: super::cancel::Error) -> Self {
+        UnlockError::UserAbort
+    }
+}
+
+/// Prompts the user for the device password, and returns `Ok` if the
+/// keystore was successfully unlocked, or `Err` if the password was
+/// incorrect. In that case, a status is displayed with how many
+/// attempts are remaining until the device resets.
+///
+/// If they keystore is already unlocked, this function does not
+/// change the state and just checks the password.
+pub async fn unlock_keystore(
+    title: &str,
+    can_cancel: password::CanCancel,
+) -> Result<(), UnlockError> {
+    let password = password::enter(title, false, can_cancel).await?;
+
+    match keystore::unlock(&password) {
+        Ok(()) => Ok(()),
+        Err(keystore::Error::IncorrectPassword { remaining_attempts }) => {
+            let msg = match remaining_attempts {
+                1 => "Wrong password\n1 try remains".into(),
+                n => format!("Wrong password\n{} tries remain", n),
+            };
+            status(&msg, false).await;
+            Err(UnlockError::IncorrectPassword)
+        }
+        Err(err) => {
+            let msg = format!("keystore unlock failed\n{:?}", err);
+            status(&msg, false).await;
+            Err(UnlockError::Generic)
+        }
+    }
+}
+
 /// Performs the BIP39 keystore unlock, including unlock animation. If the optional passphrase
 /// feature is enabled, the user will be asked for the passphrase.
-async fn unlock_bip39() {
+pub async fn unlock_bip39() {
     // Empty passphrase by default.
-    let mut mnemonic_passphrase = Password::new();
+    let mut mnemonic_passphrase = SafeInputString::new();
 
     // If setting activated, get the passphrase from the user.
     if bitbox02::memory::is_mnemonic_passphrase_enabled() {
         // Loop until the user confirms.
         loop {
-            password_enter("Optional passphrase", true, &mut mnemonic_passphrase).await;
+            mnemonic_passphrase =
+                password::enter("Optional passphrase", true, password::CanCancel::No)
+                    .await
+                    .expect("not cancelable");
 
-            if confirm_mnemonic_passphrase(mnemonic_passphrase.as_str()).await {
+            if let Ok(()) = confirm_mnemonic_passphrase(mnemonic_passphrase.as_str()).await {
                 break;
             }
 
@@ -91,26 +136,12 @@ pub async fn unlock() -> Result<(), ()> {
         return Ok(());
     }
 
-    loop {
-        let mut password = Password::new();
-        password_enter("Enter password", false, &mut password).await;
+    // Loop unlock until the password is correct or the device resets.
+    while unlock_keystore("Enter password", password::CanCancel::No)
+        .await
+        .is_err()
+    {}
 
-        match keystore::unlock(&password) {
-            Ok(()) => break,
-            Err(keystore::Error::IncorrectPassword { remaining_attempts }) => {
-                if remaining_attempts == 1 {
-                    status("Wrong password\n1 try remains", false).await;
-                } else {
-                    status(
-                        &format!("Wrong password\n{} tries remain", remaining_attempts),
-                        false,
-                    )
-                    .await;
-                };
-            }
-            _ => panic!("keystore unlock failed"),
-        }
-    }
     unlock_bip39().await;
     Ok(())
 }

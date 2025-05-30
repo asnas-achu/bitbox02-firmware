@@ -39,13 +39,13 @@ uint32_t common_stack_chk_guard(void)
     return rand_sync_read32(&RAND_0);
 }
 
-static memory_interface_functions_t _memory_interface_functions = {
+static const memory_interface_functions_t _memory_interface_functions = {
     // Use random_32_bytes_mcu over random_32_bytes as the latter mixes in
     // randomness from the securechip, which is initialized only later.
     .random_32_bytes = random_32_bytes_mcu,
 };
 
-static securechip_interface_functions_t _securechip_interface_functions = {
+static const securechip_interface_functions_t _securechip_interface_functions = {
     .get_auth_key = memory_get_authorization_key,
     .get_io_protection_key = memory_get_io_protection_key,
     .get_encryption_key = memory_get_encryption_key,
@@ -60,6 +60,7 @@ static void _wally_patched_bzero(void* ptr, size_t len)
 static bool _setup_wally(void)
 {
     static struct wally_operations _ops = {0};
+    _ops.struct_size = sizeof(struct wally_operations);
     if (wally_get_operations(&_ops) != WALLY_OK) {
         return false;
     }
@@ -70,18 +71,28 @@ static bool _setup_wally(void)
 void common_main(void)
 {
     mpu_bitbox02_init();
-    if (!_setup_wally()) {
-        Abort("_setup_wally failed");
-    }
     if (!memory_setup(&_memory_interface_functions)) {
-        Abort("memory_setup failed");
+        // If memory setup failed, this also might fail, but can't hurt to try.
+        AbortAutoenter("memory_setup failed");
     }
+
+    if (!_setup_wally()) {
+        AbortAutoenter("_setup_wally failed");
+    }
+
     /* Enable/configure SmartEEPROM. */
     smarteeprom_bb02_config();
 
     // securechip_setup must come after memory_setup, so the io/auth keys to be
     // used are already initialized.
-    if (!securechip_setup(&_securechip_interface_functions)) {
-        Abort("securechip_setup failed");
+    int securechip_result = securechip_setup(&_securechip_interface_functions);
+    if (securechip_result) {
+        char errmsg[100] = {0};
+        snprintf(
+            errmsg,
+            sizeof(errmsg),
+            "Securechip setup failed.\nError code: %i\nPlease contact support.",
+            securechip_result);
+        AbortAutoenter(errmsg);
     }
 }

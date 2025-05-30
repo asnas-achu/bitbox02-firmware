@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # Copyright 2019 Shift Cryptosecurity AG
+# Copyright 2020 Shift Crypto AG
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -14,29 +15,29 @@
 # limitations under the License.
 """Script for interacting with bitbox v2"""
 
+# pylint: disable=too-many-lines
 
 import argparse
 import pprint
 import sys
 from typing import List, Any, Optional, Callable, Union, Tuple, Sequence
-import hashlib
 import base64
 import binascii
+import textwrap
 
+import requests  # type: ignore
 import hid
-from tzlocal import get_localzone
+from tzlocal import get_localzone  # type: ignore
 
 from bitbox02 import util
 from bitbox02 import bitbox02
-from bitbox02 import bitboxbase
-from bitbox02.bitboxbase import BitBoxBase, get_bitboxbase_default_device
 from bitbox02.communication import (
     devices,
     HARDENED,
+    Bitbox02Exception,
     UserAbortException,
     FirmwareVersionOutdatedException,
     u2fhid,
-    usart,
     bitbox_api_protocol,
 )
 
@@ -73,10 +74,87 @@ def ask_user(
     return choices[ans - 1][1]
 
 
+def _btc_demo_inputs_outputs(
+    bip44_account: int,
+) -> Tuple[List[bitbox02.BTCInputType], List[bitbox02.BTCOutputType]]:
+    """
+    Returns a sample btc tx.
+    """
+    inputs: List[bitbox02.BTCInputType] = [
+        {
+            "prev_out_hash": binascii.unhexlify(
+                "c58b7e3f1200e0c0ec9a5e81e925baface2cc1d4715514f2d8205be2508b48ee"
+            ),
+            "prev_out_index": 0,
+            "prev_out_value": int(1e8 * 0.60005),
+            "sequence": 0xFFFFFFFF,
+            "keypath": [84 + HARDENED, 0 + HARDENED, bip44_account, 0, 0],
+            "script_config_index": 0,
+            "prev_tx": {
+                "version": 1,
+                "locktime": 0,
+                "inputs": [
+                    {
+                        "prev_out_hash": b"11111111111111111111111111111111",
+                        "prev_out_index": 0,
+                        "signature_script": b"some signature script",
+                        "sequence": 0xFFFFFFFF,
+                    }
+                ],
+                "outputs": [
+                    {
+                        "value": int(1e8 * 0.60005),
+                        "pubkey_script": b"some pubkey script",
+                    }
+                ],
+            },
+        },
+        {
+            "prev_out_hash": binascii.unhexlify(
+                "c58b7e3f1200e0c0ec9a5e81e925baface2cc1d4715514f2d8205be2508b48ee"
+            ),
+            "prev_out_index": 1,
+            "prev_out_value": int(1e8 * 0.60005),
+            "sequence": 0xFFFFFFFF,
+            "keypath": [49 + HARDENED, 0 + HARDENED, bip44_account, 0, 1],
+            "script_config_index": 1,
+            "prev_tx": {
+                "version": 1,
+                "locktime": 0,
+                "inputs": [
+                    {
+                        "prev_out_hash": b"11111111111111111111111111111111",
+                        "prev_out_index": 0,
+                        "signature_script": b"some signature script",
+                        "sequence": 0xFFFFFFFF,
+                    }
+                ],
+                "outputs": [
+                    {
+                        "value": int(1e8 * 0.60005),
+                        "pubkey_script": b"some pubkey script",
+                    }
+                ],
+            },
+        },
+    ]
+    outputs: List[bitbox02.BTCOutputType] = [
+        bitbox02.BTCOutputInternal(
+            keypath=[84 + HARDENED, 0 + HARDENED, bip44_account, 1, 0],
+            value=int(1e8 * 1),
+            script_config_index=0,
+        ),
+        bitbox02.BTCOutputExternal(
+            output_type=bitbox02.btc.P2WSH,
+            output_payload=b"11111111111111111111111111111111",
+            value=int(1e8 * 0.2),
+        ),
+    ]
+    return inputs, outputs
+
+
 class SendMessage:
     """SendMessage"""
-
-    # pylint: disable=too-few-public-methods
 
     def __init__(self, device: bitbox02.BitBox02, debug: bool):
         self._device = device
@@ -124,7 +202,7 @@ class SendMessage:
         print("Please Remove SD Card")
         self._device.remove_sdcard()
 
-    def _print_backups(self, backups: Optional[List[bitbox02.Backup]] = None) -> None:
+    def _print_backups(self, backups: Optional[Sequence[bitbox02.Backup]] = None) -> None:
         local_timezone = get_localzone()
         if backups is None:
             backups = list(self._device.list_backups())
@@ -153,23 +231,34 @@ class SendMessage:
             return
         backup_id, _, _ = backups[item - 1]
         print(f"ID: {backup_id}")
-        if not self._device.restore_backup(backup_id):
-            print("Restoring backup failed")
+        try:
+            self._device.restore_backup(backup_id)
+        except UserAbortException:
+            eprint("Aborted by user")
+            return
+        except Bitbox02Exception:
+            eprint("Restoring backup failed")
             return
         print("Please Remove SD Card")
         self._device.remove_sdcard()
 
     def _restore_from_mnemonic(self) -> None:
-        if self._device.restore_from_mnemonic():
+        try:
+            self._device.restore_from_mnemonic()
             print("Restore successful")
-        else:
-            print("Restore was NOT successful")
+        except UserAbortException:
+            print("Aborted by user")
 
     def _list_device_info(self) -> None:
         print(f"All info: {self._device.device_info()}")
 
     def _reboot(self) -> None:
-        if self._device.reboot():
+        inp = input("Select one of: 1=upgrade; 2=go to startup settings: ").strip()
+        purpose = {
+            "1": bitbox02.system.RebootRequest.Purpose.UPGRADE,  # pylint: disable=no-member
+            "2": bitbox02.system.RebootRequest.Purpose.SETTINGS,  # pylint: disable=no-member
+        }[inp]
+        if self._device.reboot(purpose=purpose):
             print("Device rebooted")
             self._stop = True
         else:
@@ -178,8 +267,11 @@ class SendMessage:
     def _check_sd_presence(self) -> None:
         print(f"SD Card inserted: {self._device.check_sdcard()}")
 
-    def _display_random(self) -> None:
-        print(f"Random number: {self._device.random_number().hex()}")
+    def _insert_sdcard(self) -> None:
+        self._device.insert_sdcard()
+
+    def _remove_sdcard(self) -> None:
+        self._device.remove_sdcard()
 
     def _get_root_fingerprint(self) -> None:
         print(f"Root fingerprint: {self._device.root_fingerprint().hex()}")
@@ -218,7 +310,7 @@ class SendMessage:
         print("m/84'/0'/0'/0/0 address: ", address(False))
         address(True)
 
-    def _btc_multisig_config(self, coin: bitbox02.btc.BTCCoin) -> bitbox02.btc.BTCScriptConfig:
+    def _btc_multisig_config(self, coin: "bitbox02.btc.BTCCoin.V") -> bitbox02.btc.BTCScriptConfig:
         """
         Get a mock multisig 1-of-2 multisig with the current device and some other arbitrary xpub.
         Registers it on the device if not already registered.
@@ -267,7 +359,14 @@ class SendMessage:
             print(
                 self._device.btc_address(
                     coin=coin,
-                    keypath=[48 + HARDENED, 0 + HARDENED, 0 + HARDENED, 2 + HARDENED, 1, 2],
+                    keypath=[
+                        48 + HARDENED,
+                        0 + HARDENED,
+                        0 + HARDENED,
+                        2 + HARDENED,
+                        1,
+                        2,
+                    ],
                     script_config=self._btc_multisig_config(coin),
                     display=True,
                 )
@@ -275,83 +374,338 @@ class SendMessage:
         except UserAbortException:
             print("Aborted by user")
 
-    def _sign_btc_tx(self) -> None:
+    def _sign_btc_normal(self) -> None:
         # pylint: disable=no-member
-        # Dummy transaction to invoke a demo.
         bip44_account: int = 0 + HARDENED
-        inputs: List[bitbox02.BTCInputType] = [
-            {
-                "prev_out_hash": b"11111111111111111111111111111111",
-                "prev_out_index": 1,
-                "prev_out_value": int(1e8 * 0.60005),
-                "sequence": 0xFFFFFFFF,
-                "keypath": [84 + HARDENED, 0 + HARDENED, bip44_account, 0, 0],
-            },
-            {
-                "prev_out_hash": b"11111111111111111111111111111111",
-                "prev_out_index": 1,
-                "prev_out_value": int(1e8 * 0.60005),
-                "sequence": 0xFFFFFFFF,
-                "keypath": [84 + HARDENED, 0 + HARDENED, bip44_account, 0, 1],
-            },
-        ]
-        outputs: List[bitbox02.BTCOutputType] = [
-            bitbox02.BTCOutputInternal(
-                keypath=[84 + HARDENED, 0 + HARDENED, bip44_account, 1, 0], value=int(1e8 * 1)
-            ),
-            bitbox02.BTCOutputExternal(
-                output_type=bitbox02.btc.P2WSH,
-                output_hash=b"11111111111111111111111111111111",
-                value=int(1e8 * 0.2),
-            ),
-        ]
+        inputs, outputs = _btc_demo_inputs_outputs(bip44_account)
         sigs = self._device.btc_sign(
             bitbox02.btc.BTC,
-            bitbox02.btc.BTCScriptConfig(simple_type=bitbox02.btc.BTCScriptConfig.P2WPKH),
-            keypath_account=[84 + HARDENED, 0 + HARDENED, bip44_account],
+            [
+                bitbox02.btc.BTCScriptConfigWithKeypath(
+                    script_config=bitbox02.btc.BTCScriptConfig(
+                        simple_type=bitbox02.btc.BTCScriptConfig.P2WPKH
+                    ),
+                    keypath=[84 + HARDENED, 0 + HARDENED, bip44_account],
+                ),
+                bitbox02.btc.BTCScriptConfigWithKeypath(
+                    script_config=bitbox02.btc.BTCScriptConfig(
+                        simple_type=bitbox02.btc.BTCScriptConfig.P2WPKH_P2SH
+                    ),
+                    keypath=[49 + HARDENED, 0 + HARDENED, bip44_account],
+                ),
+            ],
             inputs=inputs,
             outputs=outputs,
         )
         for input_index, sig in sigs:
             print("Signature for input {}: {}".format(input_index, sig.hex()))
 
+    def _sign_btc_multiple_changes(self) -> None:
+        # pylint: disable=no-member
+        bip44_account: int = 0 + HARDENED
+        inputs, outputs = _btc_demo_inputs_outputs(bip44_account)
+        # Add a change output.
+        outputs.append(
+            bitbox02.BTCOutputInternal(
+                keypath=[84 + HARDENED, 0 + HARDENED, bip44_account, 1, 0],
+                value=int(1),
+                script_config_index=0,
+            )
+        )
+        sigs = self._device.btc_sign(
+            bitbox02.btc.BTC,
+            [
+                bitbox02.btc.BTCScriptConfigWithKeypath(
+                    script_config=bitbox02.btc.BTCScriptConfig(
+                        simple_type=bitbox02.btc.BTCScriptConfig.P2WPKH
+                    ),
+                    keypath=[84 + HARDENED, 0 + HARDENED, bip44_account],
+                ),
+                bitbox02.btc.BTCScriptConfigWithKeypath(
+                    script_config=bitbox02.btc.BTCScriptConfig(
+                        simple_type=bitbox02.btc.BTCScriptConfig.P2WPKH_P2SH
+                    ),
+                    keypath=[49 + HARDENED, 0 + HARDENED, bip44_account],
+                ),
+            ],
+            inputs=inputs,
+            outputs=outputs,
+        )
+        for input_index, sig in sigs:
+            print("Signature for input {}: {}".format(input_index, sig.hex()))
+
+    def _sign_btc_locktime_rbf(self) -> None:
+        # pylint: disable=no-member
+        bip44_account: int = 0 + HARDENED
+        inputs, outputs = _btc_demo_inputs_outputs(bip44_account)
+        inputs[0]["sequence"] = 0xFFFFFFFF - 2
+        sigs = self._device.btc_sign(
+            bitbox02.btc.BTC,
+            [
+                bitbox02.btc.BTCScriptConfigWithKeypath(
+                    script_config=bitbox02.btc.BTCScriptConfig(
+                        simple_type=bitbox02.btc.BTCScriptConfig.P2WPKH
+                    ),
+                    keypath=[84 + HARDENED, 0 + HARDENED, bip44_account],
+                ),
+                bitbox02.btc.BTCScriptConfigWithKeypath(
+                    script_config=bitbox02.btc.BTCScriptConfig(
+                        simple_type=bitbox02.btc.BTCScriptConfig.P2WPKH_P2SH
+                    ),
+                    keypath=[49 + HARDENED, 0 + HARDENED, bip44_account],
+                ),
+            ],
+            inputs=inputs,
+            outputs=outputs,
+            locktime=10,
+        )
+        for input_index, sig in sigs:
+            print("Signature for input {}: {}".format(input_index, sig.hex()))
+
+    def _sign_btc_taproot_inputs(self) -> None:
+        # pylint: disable=no-member
+        bip44_account: int = 0 + HARDENED
+        inputs, outputs = _btc_demo_inputs_outputs(bip44_account)
+        for inp in inputs:
+            inp["keypath"] = [86 + HARDENED] + list(inp["keypath"][1:])
+            inp["prev_tx"] = None
+            inp["script_config_index"] = 0
+        for outp in outputs:
+            if isinstance(outp, bitbox02.BTCOutputInternal):
+                outp.keypath = [86 + HARDENED] + list(outp.keypath[1:])
+        script_configs = [
+            bitbox02.btc.BTCScriptConfigWithKeypath(
+                script_config=bitbox02.btc.BTCScriptConfig(
+                    simple_type=bitbox02.btc.BTCScriptConfig.P2TR
+                ),
+                keypath=[86 + HARDENED, 0 + HARDENED, bip44_account],
+            ),
+        ]
+        assert not bitbox02.btc_sign_needs_prevtxs(script_configs)
+        sigs = self._device.btc_sign(
+            bitbox02.btc.BTC,
+            script_configs,
+            inputs=inputs,
+            outputs=outputs,
+        )
+        for input_index, sig in sigs:
+            print("Signature for input {}: {}".format(input_index, sig.hex()))
+
+    def _sign_btc_taproot_output(self) -> None:
+        # pylint: disable=no-member
+        bip44_account: int = 0 + HARDENED
+        inputs, outputs = _btc_demo_inputs_outputs(bip44_account)
+        assert isinstance(outputs[1], bitbox02.BTCOutputExternal)
+        outputs[1].type = bitbox02.btc.P2TR
+        outputs[1].payload = bytes.fromhex(
+            "a60869f0dbcf1dc659c9cecbaf8050135ea9e8cdc487053f1dc6880949dc684c"
+        )
+        sigs = self._device.btc_sign(
+            bitbox02.btc.BTC,
+            [
+                bitbox02.btc.BTCScriptConfigWithKeypath(
+                    script_config=bitbox02.btc.BTCScriptConfig(
+                        simple_type=bitbox02.btc.BTCScriptConfig.P2WPKH
+                    ),
+                    keypath=[84 + HARDENED, 0 + HARDENED, bip44_account],
+                ),
+                bitbox02.btc.BTCScriptConfigWithKeypath(
+                    script_config=bitbox02.btc.BTCScriptConfig(
+                        simple_type=bitbox02.btc.BTCScriptConfig.P2WPKH_P2SH
+                    ),
+                    keypath=[49 + HARDENED, 0 + HARDENED, bip44_account],
+                ),
+            ],
+            inputs=inputs,
+            outputs=outputs,
+        )
+        for input_index, sig in sigs:
+            print("Signature for input {}: {}".format(input_index, sig.hex()))
+
+    def _sign_btc_tx_from_raw(self) -> None:
+        """
+        Experiment with testnet transactions.
+        Uses blockchair.com to convert a testnet transaction to the input required by btc_sign(),
+        including the previous transactions.
+        """
+        # pylint: disable=no-member
+
+        def get(tx_id: str) -> Any:
+            return requests.get(
+                "https://api.blockchair.com/bitcoin/testnet/dashboards/transaction/{}".format(tx_id)
+            ).json()["data"][tx_id]
+
+        tx_id = input("Paste a btc testnet tx ID: ").strip()
+        tx = get(tx_id)
+
+        inputs: List[bitbox02.BTCInputType] = []
+        outputs: List[bitbox02.BTCOutputType] = []
+
+        bip44_account: int = 0 + HARDENED
+
+        for inp in tx["inputs"]:
+            print("Downloading prev tx")
+            prev_tx = get(inp["transaction_hash"])
+            print("Downloaded prev tx")
+            prev_inputs: List[bitbox02.BTCPrevTxInputType] = []
+            prev_outputs: List[bitbox02.BTCPrevTxOutputType] = []
+
+            for prev_inp in prev_tx["inputs"]:
+                prev_inputs.append(
+                    {
+                        "prev_out_hash": binascii.unhexlify(prev_inp["transaction_hash"])[::-1],
+                        "prev_out_index": prev_inp["index"],
+                        "signature_script": binascii.unhexlify(prev_inp["spending_signature_hex"]),
+                        "sequence": prev_inp["spending_sequence"],
+                    }
+                )
+            for prev_outp in prev_tx["outputs"]:
+                prev_outputs.append(
+                    {
+                        "value": prev_outp["value"],
+                        "pubkey_script": binascii.unhexlify(prev_outp["script_hex"]),
+                    }
+                )
+
+            inputs.append(
+                {
+                    "prev_out_hash": binascii.unhexlify(inp["transaction_hash"])[::-1],
+                    "prev_out_index": inp["index"],
+                    "prev_out_value": inp["value"],
+                    "sequence": inp["spending_sequence"],
+                    "keypath": [84 + HARDENED, 1 + HARDENED, bip44_account, 0, 0],
+                    "script_config_index": 0,
+                    "prev_tx": {
+                        "version": prev_tx["transaction"]["version"],
+                        "locktime": prev_tx["transaction"]["lock_time"],
+                        "inputs": prev_inputs,
+                        "outputs": prev_outputs,
+                    },
+                }
+            )
+
+        for outp in tx["outputs"]:
+            outputs.append(
+                bitbox02.BTCOutputExternal(
+                    # TODO: parse pubkey script
+                    output_type=bitbox02.btc.P2WSH,
+                    output_payload=b"11111111111111111111111111111111",
+                    value=outp["value"],
+                )
+            )
+
+        print("Start signing...")
+        self._device.btc_sign(
+            bitbox02.btc.TBTC,
+            [
+                bitbox02.btc.BTCScriptConfigWithKeypath(
+                    script_config=bitbox02.btc.BTCScriptConfig(
+                        simple_type=bitbox02.btc.BTCScriptConfig.P2WPKH
+                    ),
+                    keypath=[84 + HARDENED, 1 + HARDENED, bip44_account],
+                )
+            ],
+            inputs=inputs,
+            outputs=outputs,
+        )
+
+    def _sign_btc_tx(self) -> None:
+        """btc signing demos"""
+        choices = (
+            ("Normal tx", self._sign_btc_normal),
+            ("Multiple change outputs", self._sign_btc_multiple_changes),
+            ("Locktime/RBF", self._sign_btc_locktime_rbf),
+            ("Taproot inputs", self._sign_btc_taproot_inputs),
+            ("Taproot output", self._sign_btc_taproot_output),
+            ("From testnet tx ID", self._sign_btc_tx_from_raw),
+        )
+        choice = ask_user(choices)
+        if callable(choice):
+            try:
+                choice()
+            except UserAbortException:
+                eprint("Aborted by user")
+
+    def _sign_btc_message(self) -> None:
+        # pylint: disable=no-member
+
+        keypath = [49 + HARDENED, 0 + HARDENED, 0 + HARDENED, 0, 0]
+        script_config = bitbox02.btc.BTCScriptConfig(
+            simple_type=bitbox02.btc.BTCScriptConfig.P2WPKH_P2SH
+        )
+        address = self._device.btc_address(
+            keypath=keypath, script_config=script_config, display=False
+        )
+
+        print("Address:", address)
+
+        msg = input(r"Message to sign (\n = newline): ")
+        if msg.startswith("0x"):
+            msg_bytes = binascii.unhexlify(msg[2:])
+        else:
+            msg_bytes = msg.replace(r"\n", "\n").encode("utf-8")
+
+        try:
+            _, _, sig65 = self._device.btc_sign_msg(
+                bitbox02.btc.BTC,
+                bitbox02.btc.BTCScriptConfigWithKeypath(
+                    script_config=script_config, keypath=keypath
+                ),
+                msg_bytes,
+            )
+            print("Signature:", base64.b64encode(sig65).decode("ascii"))
+        except UserAbortException:
+            print("Aborted by user")
+
     def _check_backup(self) -> None:
         print("Your BitBox02 will now perform a backup check")
-        backup_id = self._device.check_backup()
-        if backup_id:
-            print(f"Check successful. Backup with ID {backup_id} matches")
+        try:
+            backup_id = self._device.check_backup()
+        except UserAbortException:
+            print("Aborted by user")
         else:
-            print("No matching backup found")
+            if backup_id:
+                print(f"Check successful. Backup with ID {backup_id} matches")
+            else:
+                print("No matching backup found")
 
     def _show_mnemnoic_seed(self) -> None:
         print("Your BitBox02 will now show the mnemonic seed phrase")
-        print(self._device.show_mnemonic())
+        try:
+            self._device.show_mnemonic()
+            print("Success")
+        except UserAbortException:
+            print("Aborted by user")
 
     def _create_backup(self) -> None:
         if self._device.check_backup(silent=True) is not None:
             if input("A backup already exists, continue? Y/n: ") not in ("", "Y", "y"):
                 return
-        if not self._device.create_backup():
-            eprint("Creating the backup failed")
-        else:
-            print("Backup created sucessfully")
-
-    def _reboot_bootloader(self) -> None:
-        if self._device.reboot():
-            print("Device rebooted")
-            self._stop = True
-            return
-        print("User aborted")
+        try:
+            if not self._device.create_backup():
+                eprint("Creating the backup failed")
+            else:
+                print("Backup created sucessfully")
+        except UserAbortException:
+            print("Aborted by user")
 
     def _toggle_mnemonic_passphrase(self) -> None:
         enabled = self._device.device_info()["mnemonic_passphrase_enabled"]
         try:
             if enabled:
-                if input("Mnemonic passprase enabled, disable? Y/n: ") not in ("", "Y", "y"):
+                if input("Mnemonic passprase enabled, disable? Y/n: ") not in (
+                    "",
+                    "Y",
+                    "y",
+                ):
                     return
                 self._device.disable_mnemonic_passphrase()
             else:
-                if input("Mnemonic passprase disabled, enable? Y/n: ") not in ("", "Y", "y"):
+                if input("Mnemonic passprase disabled, enable? Y/n: ") not in (
+                    "",
+                    "Y",
+                    "y",
+                ):
                     return
                 self._device.enable_mnemonic_passphrase()
             enabled = not enabled
@@ -374,11 +728,12 @@ class SendMessage:
 
         print("Ethereum xpub: {}".format(xpub))
 
-    def _display_eth_address(self) -> None:
+    def _display_eth_address(self, contract_address: bytes = b"") -> None:
         def address(display: bool = False) -> str:
             return self._device.eth_pub(
                 keypath=[44 + HARDENED, 60 + HARDENED, 0 + HARDENED, 0, 0],
                 output_type=bitbox02.eth.ETHPubRequest.ADDRESS,  # pylint: disable=no-member
+                contract_address=contract_address,
                 display=display,
             )
 
@@ -389,8 +744,19 @@ class SendMessage:
             eprint("Aborted by user")
 
     def _sign_eth_tx(self) -> None:
-        inp = input("Select one of: 1=normal; 2=erc20; 3=erc721; 4=unknown erc20: ").strip()
-        if inp == "1":
+        # pylint: disable=line-too-long
+
+        inp = input(
+            "Select one of: 1=normal; 2=erc20; 3=erc721; 4=unknown erc20; 5=large data field; 6=BSC; 7=unknown network: "
+        ).strip()
+
+        chain_id = 1  # mainnet
+        if inp == "6":
+            chain_id = 56
+        elif inp == "7":
+            chain_id = 123456
+
+        if inp in ("1", "6", "7"):
             # fmt: off
             tx = bytes([0xf8, 0x6e, 0x82, 0x1f, 0xdc, 0x85, 0x01, 0x65, 0xa0, 0xbc, 0x00, 0x82, 0x52,
             0x08, 0x94, 0x04, 0xf2, 0x64, 0xcf, 0x34, 0x44, 0x03, 0x13, 0xb4, 0xa0, 0x19, 0x2a,
@@ -412,30 +778,284 @@ class SendMessage:
             )
         elif inp == "4":
             tx = binascii.unhexlify(
-                "f8aa81b9843b9aca0083010985949c23d67aea7b95d80942e3836bcdf7e708a747c280b844a9059cbb000000000000000000000000857b3d969eacb775a9f79cabc62ec4bb1d1cd60e000000000000000000000000000000000000000000000098a63cbeb859d027b026a0d3b1a9ba4aff7ebf81dca7dafdbe6d803d174f7805276f45530f2c30e74f5ffca02d86d5290f6ba2c5100e08764d8ab34cf33b03dff3f63219fd839ac9a95f7068"
+                "f8aa81b9843b9aca0083010985949c23d67aea7b95d80942e3836bcdf7e708a747c180b844a9059cbb000000000000000000000000857b3d969eacb775a9f79cabc62ec4bb1d1cd60e000000000000000000000000000000000000000000000098a63cbeb859d027b026a0d3b1a9ba4aff7ebf81dca7dafdbe6d803d174f7805276f45530f2c30e74f5ffca02d86d5290f6ba2c5100e08764d8ab34cf33b03dff3f63219fd839ac9a95f7068"
+            )
+        elif inp == "5":
+            tx = binascii.unhexlify(
+                "f9016881b9843b9aca0083010985949c23d67aea7b95d80942e3836bcdf7e708a747c180b90141ef3f3d0b000000000000000000000000eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee0000000000000000000000006b175474e89094c44da98b954eedeac495271d0f0000000000000000000000009be6769ef4fc4ccda30e0e39052070d90d3f0bfe000000000000000000000000000000000000000000000000000000e8d4a51000000000000000000000000000000000000000000000000000000000000000016000000000000000000000000000000000000000000000000000000000000001a000000000000000000000000000000000000000000000000000000000000001e0000000000000000000000000000000000000000000000000000000000000026000000000000000000000000000000000000000000000000000000000000002c0000000000000000000000000000000000000000000000000000179fc8e808080"
             )
         else:
             print("None selected")
             return
 
         try:
-            self._device.eth_sign(tx, keypath=[44 + HARDENED, 60 + HARDENED, 0 + HARDENED, 0, 0])
+            sig = self._device.eth_sign(
+                tx,
+                keypath=[44 + HARDENED, 60 + HARDENED, 0 + HARDENED, 0, 0],
+                chain_id=chain_id,
+            )
+            print("Signature: {}".format(sig.hex()))
         except UserAbortException:
             eprint("Aborted by user")
 
     def _sign_eth_message(self) -> None:
-        msg = input("Message to sign: ")
+        msg = input(r"Message to sign (\n = newline): ")
         if msg.startswith("0x"):
             msg_bytes = binascii.unhexlify(msg[2:])
         else:
-            msg_bytes = msg.encode("utf-8")
+            msg_bytes = msg.replace(r"\n", "\n").encode("utf-8")
         msg_hex = binascii.hexlify(msg_bytes).decode("utf-8")
-        print(f"signing\nbytes: {msg_bytes}\nhex: 0x{msg_hex}")
+        print(f"signing\nbytes: {repr(msg_bytes)}\nhex: 0x{msg_hex}")
         sig = self._device.eth_sign_msg(
-            msg=msg_bytes, keypath=[44 + HARDENED, 60 + HARDENED, 0 + HARDENED, 0, 0]
+            msg=msg_bytes,
+            keypath=[44 + HARDENED, 60 + HARDENED, 0 + HARDENED, 0, 0],
         )
 
         print("Signature: 0x{}".format(binascii.hexlify(sig).decode("utf-8")))
+
+    def _cardano(self) -> None:
+        def xpubs() -> None:
+            xpubs = self._device.cardano_xpubs(
+                keypaths=[
+                    [1852 + HARDENED, 1815 + HARDENED, HARDENED],
+                    [1852 + HARDENED, 1815 + HARDENED, HARDENED + 1],
+                ]
+            )
+            print("m/1852'/1815'/0' xpub: ", xpubs[0].hex())
+            print("m/1852'/1815'/1' xpub: ", xpubs[1].hex())
+
+        script_config = bitbox02.cardano.CardanoScriptConfig(
+            pkh_skh=bitbox02.cardano.CardanoScriptConfig.PkhSkh(
+                keypath_payment=[1852 + HARDENED, 1815 + HARDENED, HARDENED, 0, 0],
+                keypath_stake=[1852 + HARDENED, 1815 + HARDENED, HARDENED, 2, 0],
+            )
+        )
+
+        def get_address(display: bool) -> str:
+            return self._device.cardano_address(
+                bitbox02.cardano.CardanoAddressRequest(
+                    network=bitbox02.cardano.CardanoMainnet,
+                    display=display,
+                    script_config=script_config,
+                )
+            )
+
+        def address() -> None:
+            print("m/1852'/1815'/0'/0/0 address: ", get_address(False))
+            get_address(True)
+
+        def sign() -> None:
+            response = self._device.cardano_sign_transaction(
+                transaction=bitbox02.cardano.CardanoSignTransactionRequest(
+                    network=bitbox02.cardano.CardanoMainnet,
+                    inputs=[
+                        bitbox02.cardano.CardanoSignTransactionRequest.Input(
+                            keypath=[2147485500, 2147485463, 2147483648, 0, 0],
+                            prev_out_hash=bytes.fromhex(
+                                "59864ee73ca5d91098a32b3ce9811bac1996dcbaefa6b6247dcaafb5779c2538"
+                            ),
+                            prev_out_index=0,
+                        )
+                    ],
+                    outputs=[
+                        bitbox02.cardano.CardanoSignTransactionRequest.Output(
+                            encoded_address="addr1q9qfllpxg2vu4lq6rnpel4pvpp5xnv3kvvgtxk6k6wp4ff89xrhu8jnu3p33vnctc9eklee5dtykzyag5penc6dcmakqsqqgpt",
+                            value=1000000,
+                        ),
+                        bitbox02.cardano.CardanoSignTransactionRequest.Output(
+                            encoded_address=get_address(False),
+                            value=4829501,
+                            script_config=script_config,
+                        ),
+                    ],
+                    fee=170499,
+                    ttl=41115811,
+                    certificates=[],
+                    validity_interval_start=41110811,
+                )
+            )
+            print(response)
+
+        def sign_zero_ttl() -> None:
+            response = self._device.cardano_sign_transaction(
+                transaction=bitbox02.cardano.CardanoSignTransactionRequest(
+                    network=bitbox02.cardano.CardanoMainnet,
+                    inputs=[
+                        bitbox02.cardano.CardanoSignTransactionRequest.Input(
+                            keypath=[2147485500, 2147485463, 2147483648, 0, 0],
+                            prev_out_hash=bytes.fromhex(
+                                "59864ee73ca5d91098a32b3ce9811bac1996dcbaefa6b6247dcaafb5779c2538"
+                            ),
+                            prev_out_index=0,
+                        )
+                    ],
+                    outputs=[
+                        bitbox02.cardano.CardanoSignTransactionRequest.Output(
+                            encoded_address="addr1q9qfllpxg2vu4lq6rnpel4pvpp5xnv3kvvgtxk6k6wp4ff89xrhu8jnu3p33vnctc9eklee5dtykzyag5penc6dcmakqsqqgpt",
+                            value=1000000,
+                        ),
+                        bitbox02.cardano.CardanoSignTransactionRequest.Output(
+                            encoded_address=get_address(False),
+                            value=4829501,
+                            script_config=script_config,
+                        ),
+                    ],
+                    fee=170499,
+                    ttl=0,
+                    allow_zero_ttl=True,
+                    certificates=[],
+                    validity_interval_start=41110811,
+                )
+            )
+            print(response)
+
+        def sign_tokens() -> None:
+            response = self._device.cardano_sign_transaction(
+                transaction=bitbox02.cardano.CardanoSignTransactionRequest(
+                    network=bitbox02.cardano.CardanoMainnet,
+                    inputs=[
+                        bitbox02.cardano.CardanoSignTransactionRequest.Input(
+                            keypath=[2147485500, 2147485463, 2147483648, 0, 0],
+                            prev_out_hash=bytes.fromhex(
+                                "59864ee73ca5d91098a32b3ce9811bac1996dcbaefa6b6247dcaafb5779c2538"
+                            ),
+                            prev_out_index=0,
+                        )
+                    ],
+                    outputs=[
+                        bitbox02.cardano.CardanoSignTransactionRequest.Output(
+                            encoded_address="addr1q9qfllpxg2vu4lq6rnpel4pvpp5xnv3kvvgtxk6k6wp4ff89xrhu8jnu3p33vnctc9eklee5dtykzyag5penc6dcmakqsqqgpt",
+                            value=1000000,
+                            asset_groups=[
+                                # Asset policy ids and asset names from: https://github.com/cardano-foundation/CIPs/blob/a2ef32d8a2b485fed7f6ffde2781dd58869ff511/CIP-0014/README.md#test-vectors
+                                bitbox02.cardano.CardanoSignTransactionRequest.AssetGroup(
+                                    policy_id=bytes.fromhex(
+                                        "1e349c9bdea19fd6c147626a5260bc44b71635f398b67c59881df209"
+                                    ),
+                                    tokens=[
+                                        # asset1hv4p5tv2a837mzqrst04d0dcptdjmluqvdx9k3
+                                        bitbox02.cardano.CardanoSignTransactionRequest.AssetGroup.Token(
+                                            asset_name=bytes.fromhex("504154415445"),
+                                            value=1,
+                                        ),
+                                        # asset1aqrdypg669jgazruv5ah07nuyqe0wxjhe2el6f
+                                        bitbox02.cardano.CardanoSignTransactionRequest.AssetGroup.Token(
+                                            asset_name=bytes.fromhex(
+                                                "7eae28af2208be856f7a119668ae52a49b73725e326dc16579dcc373"
+                                            ),
+                                            value=3,
+                                        ),
+                                    ],
+                                ),
+                            ],
+                        ),
+                        bitbox02.cardano.CardanoSignTransactionRequest.Output(
+                            encoded_address=get_address(False),
+                            value=4829501,
+                            script_config=script_config,
+                        ),
+                    ],
+                    fee=170499,
+                    certificates=[],
+                )
+            )
+            print(response)
+
+        def delegate() -> None:
+            response = self._device.cardano_sign_transaction(
+                transaction=bitbox02.cardano.CardanoSignTransactionRequest(
+                    network=bitbox02.cardano.CardanoMainnet,
+                    inputs=[
+                        bitbox02.cardano.CardanoSignTransactionRequest.Input(
+                            keypath=[2147485500, 2147485463, 2147483648, 0, 0],
+                            prev_out_hash=bytes.fromhex(
+                                "64c39d60f9d6b4f883d05ae3585d0621d0febc06ad0ea3403bdc00bc23671615"
+                            ),
+                            prev_out_index=1,
+                        ),
+                        bitbox02.cardano.CardanoSignTransactionRequest.Input(
+                            keypath=[2147485500, 2147485463, 2147483648, 0, 0],
+                            prev_out_hash=bytes.fromhex(
+                                "b7b2333e72f2670ab82051f426cc84000431975a34e71d5edf70ea6c0ddc9bf8"
+                            ),
+                            prev_out_index=0,
+                        ),
+                    ],
+                    outputs=[
+                        bitbox02.cardano.CardanoSignTransactionRequest.Output(
+                            encoded_address=get_address(False),
+                            value=2741512,
+                            script_config=script_config,
+                        )
+                    ],
+                    fee=191681,
+                    ttl=41539125,
+                    certificates=[
+                        bitbox02.cardano.CardanoSignTransactionRequest.Certificate(
+                            stake_registration=bitbox02.common.Keypath(
+                                keypath=[2147485500, 2147485463, 2147483648, 2, 0]
+                            )
+                        ),
+                        bitbox02.cardano.CardanoSignTransactionRequest.Certificate(
+                            stake_delegation=bitbox02.cardano.CardanoSignTransactionRequest.Certificate.StakeDelegation(
+                                keypath=[2147485500, 2147485463, 2147483648, 2, 0],
+                                pool_keyhash=bytes.fromhex(
+                                    "abababababababababababababababababababababababababababab"
+                                ),
+                            )
+                        ),
+                    ],
+                )
+            )
+            print(response)
+
+        def withdraw() -> None:
+            response = self._device.cardano_sign_transaction(
+                transaction=bitbox02.cardano.CardanoSignTransactionRequest(
+                    network=bitbox02.cardano.CardanoMainnet,
+                    inputs=[
+                        bitbox02.cardano.CardanoSignTransactionRequest.Input(
+                            keypath=[2147485500, 2147485463, 2147483648, 0, 0],
+                            prev_out_hash=bytes.fromhex(
+                                "b7b2333e72f2670ab82051f426cc84000431975a34e71d5edf70ea6c0ddc9bf8"
+                            ),
+                            prev_out_index=0,
+                        )
+                    ],
+                    outputs=[
+                        bitbox02.cardano.CardanoSignTransactionRequest.Output(
+                            encoded_address=get_address(False),
+                            value=4817591,
+                            script_config=script_config,
+                        )
+                    ],
+                    fee=175157,
+                    ttl=41788708,
+                    withdrawals=[
+                        bitbox02.cardano.CardanoSignTransactionRequest.Withdrawal(
+                            keypath=[2147485500, 2147485463, 2147483648, 2, 0],
+                            value=1234567,
+                        )
+                    ],
+                )
+            )
+            print([(w.public_key.hex(), w.signature.hex()) for w in response.shelley_witnesses])
+
+        choices = (
+            ("Retrieve account xpubs", xpubs),
+            ("Retrieve a Shelley address", address),
+            ("Sign a transaction", sign),
+            ("Sign a transaction with TTL=0", sign_zero_ttl),
+            ("Sign a transaction sending tokens", sign_tokens),
+            ("Delegate staking to a pool", delegate),
+            ("Withdraw staking rewards", withdraw),
+        )
+        choice = ask_user(choices)
+        if callable(choice):
+            try:
+                choice()
+            except UserAbortException:
+                eprint("Aborted by user")
 
     def _reset_device(self) -> None:
         if self._device.reset():
@@ -471,23 +1091,32 @@ class SendMessage:
         choices = (
             ("List device info", self._list_device_info),
             ("Change device name", self._change_name_workflow),
-            ("Display random number", self._display_random),
             ("Get root fingerprint", self._get_root_fingerprint),
             ("Retrieve zpub of first account", self._display_zpub),
             ("Retrieve a BTC address", self._btc_address),
             ("Retrieve a BTC Multisig address", self._btc_multisig_address),
             ("Sign a BTC tx", self._sign_btc_tx),
+            ("Sign a BTC Message", self._sign_btc_message),
             ("List backups", self._print_backups),
             ("Check backup", self._check_backup),
             ("Show mnemonic", self._show_mnemnoic_seed),
             ("Create backup", self._create_backup),
-            ("Reboot into bootloader", self._reboot_bootloader),
+            ("Reboot into bootloader", self._reboot),
             ("Check if SD card inserted", self._check_sd_presence),
+            ("Insert SD card", self._insert_sdcard),
+            ("Remove SD card", self._remove_sdcard),
             ("Toggle BIP39 Mnemonic Passphrase", self._toggle_mnemonic_passphrase),
             ("Retrieve Ethereum xpub", self._get_eth_xpub),
             ("Retrieve Ethereum address", self._display_eth_address),
+            (
+                "Retrieve ERC20 address with long token name",
+                lambda: self._display_eth_address(
+                    contract_address=b"\xba\x11\xd0\x0c\x5f\x74\x25\x5f\x56\xa5\xe3\x66\xf4\xf7\x7f\x5a\x18\x6d\x7f\x55"
+                ),
+            ),
             ("Sign Ethereum tx", self._sign_eth_tx),
             ("Sign Ethereum Message", self._sign_eth_message),
+            ("Cardano", self._cardano),
             ("Show Electrum wallet encryption key", self._get_electrum_encryption_key),
             ("Reset Device", self._reset_device),
         )
@@ -516,90 +1145,9 @@ class SendMessage:
         return 0
 
 
-class SendMessageBitBoxBase:
-    """SendMessageBitBoxBase"""
-
-    # pylint: disable=too-few-public-methods
-
-    def __init__(self, device: BitBoxBase, debug: bool):
-        self._device = device
-        self._debug = debug
-        self._stop = False
-
-    def _reboot(self) -> None:
-        if self._device.reboot():
-            print("Device rebooted")
-        else:
-            print("User aborted")
-
-    def _reboot_bootloader(self) -> None:
-        if self._device.reboot():
-            print("Device rebooted")
-            self._stop = True
-            return
-        print("User aborted")
-
-    def _set_config(self) -> None:
-        # pylint: disable=no-member
-        ip_str = input("Enter an IP: ")
-        ip_bytes = bytes([int(x) for x in ip_str.split(".")])
-        hostname = input("Enter hostname: ")
-        self._device.set_config(
-            bitboxbase.BitBoxBaseSetConfigRequest.LED_ALWAYS, ip_bytes, hostname
-        )
-
-    def _heartbeat(self) -> None:
-        # pylint: disable=no-member
-        print("States:")
-        for name, state_enum in bitboxbase.BitBoxBaseHeartbeatRequest.StateCode.items():
-            print(f"{state_enum}: {name}")
-        state = bitboxbase.BitBoxBaseHeartbeatRequest.StateCode.items()[int(input("state: "))][1]
-        for name, desc_enum in bitboxbase.BitBoxBaseHeartbeatRequest.DescriptionCode.items():
-            print(f"{desc_enum}: {name}")
-        description = bitboxbase.BitBoxBaseHeartbeatRequest.DescriptionCode.items()[
-            int(input("description: "))
-        ][1]
-        self._device.heartbeat(state, description)
-
-    def _confirm_pairing(self) -> None:
-        noise = input("noise: ").encode("utf-8")
-        # Always give API call 32 bytes of data
-        stretch = hashlib.sha256(noise)
-        hsh = hashlib.sha256(stretch.digest())
-        print(base64.b32encode(hsh.digest())[:20])
-        self._device.confirm_pairing(stretch.digest())
-
-    def _menu(self) -> None:
-        """Print the menu"""
-        choices = (
-            ("Reboot into bootloader", self._reboot_bootloader),
-            ("Heartbeat", self._heartbeat),
-            ("Set config", self._set_config),
-            ("Confirm pairing", self._confirm_pairing),
-        )
-        choice = ask_user(choices)
-        if isinstance(choice, bool):
-            self._stop = True
-            return
-        if choice is None:
-            return
-        choice()
-
-    def run(self) -> int:
-        """Entry point for program"""
-        if self._debug:
-            self._device.debug = True
-
-        while not self._stop:
-            self._menu()
-        self._device.close()
-        return 0
-
-
 class SendMessageBootloader:
     """Simple test application for bootloader"""
 
-    # pylint: disable=too-few-public-methods
     def __init__(self, device: bitbox02.Bootloader):
         self._device = device
         self._stop = False
@@ -624,13 +1172,26 @@ class SendMessageBootloader:
     def _dont_show_fw_hash(self) -> None:
         self._device.set_show_firmware_hash(False)
 
+    def _get_hashes(self) -> None:
+        firmware_hash, sigkeys_hash = self._device.get_hashes()
+        print("Firmware hash:")
+        print("\n".join(textwrap.wrap(firmware_hash.hex(), 16)))
+        if input("Display on device? y/[n]: ") == "y":
+            self._device.get_hashes(display_firmware_hash=True)
+        print("Signature keys hash:")
+        print("\n".join(textwrap.wrap(sigkeys_hash.hex(), 16)))
+        if input("Display on device? y/[n]: ") == "y":
+            self._device.get_hashes(display_signing_keydata_hash=True)
+
     def _menu(self) -> None:
         choices = (
             ("Boot", self._boot),
             ("Print versions", self._get_versions),
             ("Erase firmware", self._erase),
-            ("Show firmware hash", self._show_fw_hash),
-            ("Don't show firmware hash", self._dont_show_fw_hash),
+            ("Show firmware hash at startup", self._show_fw_hash),
+            ("Don't show firmware hash at startup", self._dont_show_fw_hash),
+            ("Get firmware & sigkey hashes", self._get_hashes),
+            ("Rotate screen", self._device.screen_rotate),
         )
         choice = ask_user(choices)
         if isinstance(choice, bool):
@@ -650,7 +1211,6 @@ class SendMessageBootloader:
 class U2FApp:
     """App"""
 
-    # pylint: disable=too-few-public-methods
     APPID = "http://example.com"
 
     def __init__(self, device: u2f.bitbox02.BitBox02U2F, debug: bool):
@@ -806,71 +1366,6 @@ def connect_to_usb_bitbox(debug: bool, use_cache: bool) -> int:
         return SendMessage(bitbox_connection, debug).run()
 
 
-def connect_to_usart_bitboxbase(debug: bool, serial_port: usart.SerialPort, use_cache: bool) -> int:
-    """
-    Connects and runs the main menu over a BitBoxBase connected
-    over UART.
-    """
-    print("Trying to connect to BitBoxBase firmware...")
-    bootloader_device: devices.DeviceInfo = get_bitboxbase_default_device(serial_port.port)
-
-    def show_pairing(code: str, device_response: Callable[[], bool]) -> bool:
-        print("(Pairing should be automatic) Pairing code:")
-        print(code)
-        return device_response()
-
-    class NoiseConfig(util.NoiseConfigUserCache):
-        """NoiseConfig extends NoiseConfigUserCache"""
-
-        def __init__(self) -> None:
-            super().__init__("shift/send_message")
-
-        def show_pairing(self, code: str, device_response: Callable[[], bool]) -> bool:
-            return show_pairing(code, device_response)
-
-        def attestation_check(self, result: bool) -> None:
-            if result:
-                print("Device attestation PASSED")
-            else:
-                print("Device attestation FAILED")
-
-    class NoiseConfigNoCache(bitbox_api_protocol.BitBoxNoiseConfig):
-        """NoiseConfig extends BitBoxNoiseConfig"""
-
-        def show_pairing(self, code: str, device_response: Callable[[], bool]) -> bool:
-            return show_pairing(code, device_response)
-
-        def attestation_check(self, result: bool) -> None:
-            if result:
-                print("Device attestation PASSED")
-            else:
-                print("Device attestation FAILED")
-
-    if use_cache:
-        config: bitbox_api_protocol.BitBoxNoiseConfig = NoiseConfig()
-    else:
-        config = NoiseConfigNoCache()
-
-    try:
-        transport = usart.U2FUsart(serial_port)
-        base_dev = BitBoxBase(transport, bootloader_device, config)
-        if debug:
-            print("Device Info:")
-            pprint.pprint(base_dev)
-        return SendMessageBitBoxBase(base_dev, debug).run()
-    except usart.U2FUsartErrorResponse as err:
-        if err.error_code != usart.U2FUsartErrorResponse.ENDPOINT_UNAVAILABLE:
-            raise
-    except usart.U2FUsartTimeoutError:
-        print("Timed out. Maybe the device is not connected?", file=sys.stderr)
-        return 1
-
-    print("BitBox unavailable. Starting bootloader connection.")
-    transport = usart.U2FUsart(serial_port)
-    bootloader = bitbox02.Bootloader(transport, bootloader_device)
-    return SendMessageBootloader(bootloader).run()
-
-
 def main() -> int:
     """Main function"""
     parser = argparse.ArgumentParser(description="Tool for communicating with bitbox device")
@@ -878,9 +1373,6 @@ def main() -> int:
     parser.add_argument("--u2f", action="store_true", help="Use u2f menu instead")
     parser.add_argument(
         "--no-cache", action="store_true", help="Don't use cached or store noise keys"
-    )
-    parser.add_argument(
-        "--usart", action="store", help="Use USART (BitBoxBase) on the specified serial port."
     )
     args = parser.parse_args()
 
@@ -899,13 +1391,7 @@ def main() -> int:
             return u2fapp.run()
         return 1
 
-    if args.usart is not None:
-        with usart.SerialPort(args.usart) as serial_port:
-            return connect_to_usart_bitboxbase(args.debug, serial_port, not args.no_cache)
-    else:
-        return connect_to_usb_bitbox(args.debug, not args.no_cache)
-
-    return 1
+    return connect_to_usb_bitbox(args.debug, not args.no_cache)
 
 
 if __name__ == "__main__":

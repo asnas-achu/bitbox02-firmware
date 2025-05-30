@@ -48,14 +48,6 @@ static uint8_t _salt_root[KEYSTORE_MAX_SEED_LENGTH] = {
     0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22,
 };
 
-bool __wrap_securechip_kdf(securechip_slot_t slot, const uint8_t* msg, size_t len, uint8_t* kdf_out)
-{
-    assert_true(slot == SECURECHIP_SLOT_KDF || slot == SECURECHIP_SLOT_ROLLKEY);
-    uint8_t key[3] = "key";
-    assert_int_equal(WALLY_OK, wally_hmac_sha256(key, sizeof(key), msg, len, kdf_out, SHA256_LEN));
-    return true;
-}
-
 /** Reset the SmartEEPROM configuration. */
 static void _smarteeprom_reset(void)
 {
@@ -86,11 +78,12 @@ static void _test_seeds(void** state)
         will_return(__wrap_memory_is_seeded, true);
         assert_int_equal(
             KEYSTORE_ERR_INCORRECT_PASSWORD,
-            keystore_unlock(_some_other_password, &remaining_attempts));
+            keystore_unlock(_some_other_password, &remaining_attempts, NULL));
         // First time: unlock. After unlock, it becomes a password check.
         for (int i = 0; i < 3; i++) {
             will_return(__wrap_memory_is_seeded, true);
-            assert_int_equal(KEYSTORE_OK, keystore_unlock(_some_password, &remaining_attempts));
+            assert_int_equal(
+                KEYSTORE_OK, keystore_unlock(_some_password, &remaining_attempts, NULL));
         }
         assert_true(keystore_copy_seed(read_seed, &read_seed_len));
         assert_int_equal(seed_size, read_seed_len);
@@ -98,15 +91,10 @@ static void _test_seeds(void** state)
     }
 }
 
-static void _free_string(char** s)
-{
-    wally_free_string(*s);
-}
-
 static void _check_mnemonic(const char* expected)
 {
-    char* __attribute__((__cleanup__(_free_string))) mnemonic;
-    assert_true(keystore_get_bip39_mnemonic(&mnemonic));
+    char mnemonic[300];
+    assert_true(keystore_get_bip39_mnemonic(mnemonic, sizeof(mnemonic)));
     assert_string_equal(mnemonic, expected);
 }
 
@@ -133,22 +121,15 @@ static void _check_pubs(
 
     assert_true(keystore_get_xpub(keypath, 3, &xpub));
     char xpub_serialized[120];
-    assert_true(btc_common_encode_xpub(
-        &xpub, BTCPubRequest_XPubType_XPUB, xpub_serialized, sizeof(xpub_serialized)));
+    assert_true(keystore_encode_xpub(&xpub, XPUB, xpub_serialized, sizeof(xpub_serialized)));
     assert_string_equal(xpub_serialized, expected_xpub);
 
     uint8_t hash160[20];
-    assert_true(keystore_secp256k1_pubkey(
-        KEYSTORE_SECP256K1_PUBKEY_HASH160, keypath, 5, hash160, sizeof(hash160)));
+    assert_true(keystore_secp256k1_pubkey_hash160(keypath, 5, hash160));
     _assert_equal_memory_hex(hash160, sizeof(hash160), expected_hash160_hex);
 
     uint8_t pubkey_uncompressed[EC_PUBLIC_KEY_UNCOMPRESSED_LEN];
-    assert_true(keystore_secp256k1_pubkey(
-        KEYSTORE_SECP256K1_PUBKEY_UNCOMPRESSED,
-        keypath,
-        5,
-        pubkey_uncompressed,
-        sizeof(pubkey_uncompressed)));
+    assert_true(keystore_secp256k1_pubkey_uncompressed(keypath, 5, pubkey_uncompressed));
     _assert_equal_memory_hex(
         pubkey_uncompressed, sizeof(pubkey_uncompressed), expected_pubkey_uncompressed_hex);
 }
@@ -170,7 +151,7 @@ static void _test_combination(
     uint8_t remaining_attempts;
     assert_true(keystore_is_locked());
     will_return(__wrap_memory_is_seeded, true);
-    assert_int_equal(KEYSTORE_OK, keystore_unlock(_some_password, &remaining_attempts));
+    assert_int_equal(KEYSTORE_OK, keystore_unlock(_some_password, &remaining_attempts, NULL));
     assert_true(keystore_is_locked());
     assert_true(keystore_unlock_bip39(mnemonic_passphrase));
     assert_false(keystore_is_locked());

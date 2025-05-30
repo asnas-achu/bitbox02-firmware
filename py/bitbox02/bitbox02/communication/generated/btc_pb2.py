@@ -15,15 +15,16 @@ _sym_db = _symbol_database.Default()
 
 
 from . import common_pb2 as common__pb2
+from . import antiklepto_pb2 as antiklepto__pb2
 
 
 DESCRIPTOR = _descriptor.FileDescriptor(
   name='btc.proto',
   package='shiftcrypto.bitbox02',
   syntax='proto3',
-  serialized_pb=_b('\n\tbtc.proto\x12\x14shiftcrypto.bitbox02\x1a\x0c\x63ommon.proto\"\xb5\x02\n\x0f\x42TCScriptConfig\x12G\n\x0bsimple_type\x18\x01 \x01(\x0e\x32\x30.shiftcrypto.bitbox02.BTCScriptConfig.SimpleTypeH\x00\x12\x42\n\x08multisig\x18\x02 \x01(\x0b\x32..shiftcrypto.bitbox02.BTCScriptConfig.MultisigH\x00\x1a`\n\x08Multisig\x12\x11\n\tthreshold\x18\x01 \x01(\r\x12)\n\x05xpubs\x18\x02 \x03(\x0b\x32\x1a.shiftcrypto.bitbox02.XPub\x12\x16\n\x0eour_xpub_index\x18\x03 \x01(\r\")\n\nSimpleType\x12\x0f\n\x0bP2WPKH_P2SH\x10\x00\x12\n\n\x06P2WPKH\x10\x01\x42\x08\n\x06\x63onfig\"\xd7\x02\n\rBTCPubRequest\x12+\n\x04\x63oin\x18\x01 \x01(\x0e\x32\x1d.shiftcrypto.bitbox02.BTCCoin\x12\x0f\n\x07keypath\x18\x02 \x03(\r\x12\x41\n\txpub_type\x18\x03 \x01(\x0e\x32,.shiftcrypto.bitbox02.BTCPubRequest.XPubTypeH\x00\x12>\n\rscript_config\x18\x04 \x01(\x0b\x32%.shiftcrypto.bitbox02.BTCScriptConfigH\x00\x12\x0f\n\x07\x64isplay\x18\x05 \x01(\x08\"j\n\x08XPubType\x12\x08\n\x04TPUB\x10\x00\x12\x08\n\x04XPUB\x10\x01\x12\x08\n\x04YPUB\x10\x02\x12\x08\n\x04ZPUB\x10\x03\x12\x08\n\x04VPUB\x10\x04\x12\x08\n\x04UPUB\x10\x05\x12\x10\n\x0c\x43\x41PITAL_VPUB\x10\x06\x12\x10\n\x0c\x43\x41PITAL_ZPUB\x10\x07\x42\x08\n\x06output\"\xe4\x01\n\x12\x42TCSignInitRequest\x12+\n\x04\x63oin\x18\x01 \x01(\x0e\x32\x1d.shiftcrypto.bitbox02.BTCCoin\x12<\n\rscript_config\x18\x02 \x01(\x0b\x32%.shiftcrypto.bitbox02.BTCScriptConfig\x12\x17\n\x0fkeypath_account\x18\x03 \x03(\r\x12\x0f\n\x07version\x18\x04 \x01(\r\x12\x12\n\nnum_inputs\x18\x05 \x01(\r\x12\x13\n\x0bnum_outputs\x18\x06 \x01(\r\x12\x10\n\x08locktime\x18\x07 \x01(\r\"\xb5\x01\n\x13\x42TCSignNextResponse\x12<\n\x04type\x18\x01 \x01(\x0e\x32..shiftcrypto.bitbox02.BTCSignNextResponse.Type\x12\r\n\x05index\x18\x02 \x01(\r\x12\x15\n\rhas_signature\x18\x03 \x01(\x08\x12\x11\n\tsignature\x18\x04 \x01(\x0c\"\'\n\x04Type\x12\t\n\x05INPUT\x10\x00\x12\n\n\x06OUTPUT\x10\x01\x12\x08\n\x04\x44ONE\x10\x02\"y\n\x13\x42TCSignInputRequest\x12\x13\n\x0bprevOutHash\x18\x01 \x01(\x0c\x12\x14\n\x0cprevOutIndex\x18\x02 \x01(\r\x12\x14\n\x0cprevOutValue\x18\x03 \x01(\x04\x12\x10\n\x08sequence\x18\x04 \x01(\r\x12\x0f\n\x07keypath\x18\x06 \x03(\r\"\x85\x01\n\x14\x42TCSignOutputRequest\x12\x0c\n\x04ours\x18\x01 \x01(\x08\x12\x31\n\x04type\x18\x02 \x01(\x0e\x32#.shiftcrypto.bitbox02.BTCOutputType\x12\r\n\x05value\x18\x03 \x01(\x04\x12\x0c\n\x04hash\x18\x04 \x01(\x0c\x12\x0f\n\x07keypath\x18\x05 \x03(\r\"\x99\x01\n\x1b\x42TCScriptConfigRegistration\x12+\n\x04\x63oin\x18\x01 \x01(\x0e\x32\x1d.shiftcrypto.bitbox02.BTCCoin\x12<\n\rscript_config\x18\x02 \x01(\x0b\x32%.shiftcrypto.bitbox02.BTCScriptConfig\x12\x0f\n\x07keypath\x18\x03 \x03(\r\"\x0c\n\nBTCSuccess\"m\n\"BTCIsScriptConfigRegisteredRequest\x12G\n\x0cregistration\x18\x01 \x01(\x0b\x32\x31.shiftcrypto.bitbox02.BTCScriptConfigRegistration\"<\n#BTCIsScriptConfigRegisteredResponse\x12\x15\n\ris_registered\x18\x01 \x01(\x08\"w\n\x1e\x42TCRegisterScriptConfigRequest\x12G\n\x0cregistration\x18\x01 \x01(\x0b\x32\x31.shiftcrypto.bitbox02.BTCScriptConfigRegistration\x12\x0c\n\x04name\x18\x02 \x01(\t\"\xd0\x01\n\nBTCRequest\x12_\n\x1bis_script_config_registered\x18\x01 \x01(\x0b\x32\x38.shiftcrypto.bitbox02.BTCIsScriptConfigRegisteredRequestH\x00\x12V\n\x16register_script_config\x18\x02 \x01(\x0b\x32\x34.shiftcrypto.bitbox02.BTCRegisterScriptConfigRequestH\x00\x42\t\n\x07request\"\xb0\x01\n\x0b\x42TCResponse\x12\x33\n\x07success\x18\x01 \x01(\x0b\x32 .shiftcrypto.bitbox02.BTCSuccessH\x00\x12`\n\x1bis_script_config_registered\x18\x02 \x01(\x0b\x32\x39.shiftcrypto.bitbox02.BTCIsScriptConfigRegisteredResponseH\x00\x42\n\n\x08response*/\n\x07\x42TCCoin\x12\x07\n\x03\x42TC\x10\x00\x12\x08\n\x04TBTC\x10\x01\x12\x07\n\x03LTC\x10\x02\x12\x08\n\x04TLTC\x10\x03*H\n\rBTCOutputType\x12\x0b\n\x07UNKNOWN\x10\x00\x12\t\n\x05P2PKH\x10\x01\x12\x08\n\x04P2SH\x10\x02\x12\n\n\x06P2WPKH\x10\x03\x12\t\n\x05P2WSH\x10\x04\x62\x06proto3')
+  serialized_pb=_b('\n\tbtc.proto\x12\x14shiftcrypto.bitbox02\x1a\x0c\x63ommon.proto\x1a\x10\x61ntiklepto.proto\"\xb9\x03\n\x0f\x42TCScriptConfig\x12G\n\x0bsimple_type\x18\x01 \x01(\x0e\x32\x30.shiftcrypto.bitbox02.BTCScriptConfig.SimpleTypeH\x00\x12\x42\n\x08multisig\x18\x02 \x01(\x0b\x32..shiftcrypto.bitbox02.BTCScriptConfig.MultisigH\x00\x1a\xd9\x01\n\x08Multisig\x12\x11\n\tthreshold\x18\x01 \x01(\r\x12)\n\x05xpubs\x18\x02 \x03(\x0b\x32\x1a.shiftcrypto.bitbox02.XPub\x12\x16\n\x0eour_xpub_index\x18\x03 \x01(\r\x12N\n\x0bscript_type\x18\x04 \x01(\x0e\x32\x39.shiftcrypto.bitbox02.BTCScriptConfig.Multisig.ScriptType\"\'\n\nScriptType\x12\t\n\x05P2WSH\x10\x00\x12\x0e\n\nP2WSH_P2SH\x10\x01\"3\n\nSimpleType\x12\x0f\n\x0bP2WPKH_P2SH\x10\x00\x12\n\n\x06P2WPKH\x10\x01\x12\x08\n\x04P2TR\x10\x02\x42\x08\n\x06\x63onfig\"\xfc\x02\n\rBTCPubRequest\x12+\n\x04\x63oin\x18\x01 \x01(\x0e\x32\x1d.shiftcrypto.bitbox02.BTCCoin\x12\x0f\n\x07keypath\x18\x02 \x03(\r\x12\x41\n\txpub_type\x18\x03 \x01(\x0e\x32,.shiftcrypto.bitbox02.BTCPubRequest.XPubTypeH\x00\x12>\n\rscript_config\x18\x04 \x01(\x0b\x32%.shiftcrypto.bitbox02.BTCScriptConfigH\x00\x12\x0f\n\x07\x64isplay\x18\x05 \x01(\x08\"\x8e\x01\n\x08XPubType\x12\x08\n\x04TPUB\x10\x00\x12\x08\n\x04XPUB\x10\x01\x12\x08\n\x04YPUB\x10\x02\x12\x08\n\x04ZPUB\x10\x03\x12\x08\n\x04VPUB\x10\x04\x12\x08\n\x04UPUB\x10\x05\x12\x10\n\x0c\x43\x41PITAL_VPUB\x10\x06\x12\x10\n\x0c\x43\x41PITAL_ZPUB\x10\x07\x12\x10\n\x0c\x43\x41PITAL_UPUB\x10\x08\x12\x10\n\x0c\x43\x41PITAL_YPUB\x10\tB\x08\n\x06output\"k\n\x1a\x42TCScriptConfigWithKeypath\x12<\n\rscript_config\x18\x02 \x01(\x0b\x32%.shiftcrypto.bitbox02.BTCScriptConfig\x12\x0f\n\x07keypath\x18\x03 \x03(\r\"\xd7\x01\n\x12\x42TCSignInitRequest\x12+\n\x04\x63oin\x18\x01 \x01(\x0e\x32\x1d.shiftcrypto.bitbox02.BTCCoin\x12H\n\x0escript_configs\x18\x02 \x03(\x0b\x32\x30.shiftcrypto.bitbox02.BTCScriptConfigWithKeypath\x12\x0f\n\x07version\x18\x04 \x01(\r\x12\x12\n\nnum_inputs\x18\x05 \x01(\r\x12\x13\n\x0bnum_outputs\x18\x06 \x01(\r\x12\x10\n\x08locktime\x18\x07 \x01(\r\"\xe8\x02\n\x13\x42TCSignNextResponse\x12<\n\x04type\x18\x01 \x01(\x0e\x32..shiftcrypto.bitbox02.BTCSignNextResponse.Type\x12\r\n\x05index\x18\x02 \x01(\r\x12\x15\n\rhas_signature\x18\x03 \x01(\x08\x12\x11\n\tsignature\x18\x04 \x01(\x0c\x12\x12\n\nprev_index\x18\x05 \x01(\r\x12W\n\x1d\x61nti_klepto_signer_commitment\x18\x06 \x01(\x0b\x32\x30.shiftcrypto.bitbox02.AntiKleptoSignerCommitment\"m\n\x04Type\x12\t\n\x05INPUT\x10\x00\x12\n\n\x06OUTPUT\x10\x01\x12\x08\n\x04\x44ONE\x10\x02\x12\x0f\n\x0bPREVTX_INIT\x10\x03\x12\x10\n\x0cPREVTX_INPUT\x10\x04\x12\x11\n\rPREVTX_OUTPUT\x10\x05\x12\x0e\n\nHOST_NONCE\x10\x06\"\xea\x01\n\x13\x42TCSignInputRequest\x12\x13\n\x0bprevOutHash\x18\x01 \x01(\x0c\x12\x14\n\x0cprevOutIndex\x18\x02 \x01(\r\x12\x14\n\x0cprevOutValue\x18\x03 \x01(\x04\x12\x10\n\x08sequence\x18\x04 \x01(\r\x12\x0f\n\x07keypath\x18\x06 \x03(\r\x12\x1b\n\x13script_config_index\x18\x07 \x01(\r\x12R\n\x15host_nonce_commitment\x18\x08 \x01(\x0b\x32\x33.shiftcrypto.bitbox02.AntiKleptoHostNonceCommitment\"\xa5\x01\n\x14\x42TCSignOutputRequest\x12\x0c\n\x04ours\x18\x01 \x01(\x08\x12\x31\n\x04type\x18\x02 \x01(\x0e\x32#.shiftcrypto.bitbox02.BTCOutputType\x12\r\n\x05value\x18\x03 \x01(\x04\x12\x0f\n\x07payload\x18\x04 \x01(\x0c\x12\x0f\n\x07keypath\x18\x05 \x03(\r\x12\x1b\n\x13script_config_index\x18\x06 \x01(\r\"\x99\x01\n\x1b\x42TCScriptConfigRegistration\x12+\n\x04\x63oin\x18\x01 \x01(\x0e\x32\x1d.shiftcrypto.bitbox02.BTCCoin\x12<\n\rscript_config\x18\x02 \x01(\x0b\x32%.shiftcrypto.bitbox02.BTCScriptConfig\x12\x0f\n\x07keypath\x18\x03 \x03(\r\"\x0c\n\nBTCSuccess\"m\n\"BTCIsScriptConfigRegisteredRequest\x12G\n\x0cregistration\x18\x01 \x01(\x0b\x32\x31.shiftcrypto.bitbox02.BTCScriptConfigRegistration\"<\n#BTCIsScriptConfigRegisteredResponse\x12\x15\n\ris_registered\x18\x01 \x01(\x08\"\xfc\x01\n\x1e\x42TCRegisterScriptConfigRequest\x12G\n\x0cregistration\x18\x01 \x01(\x0b\x32\x31.shiftcrypto.bitbox02.BTCScriptConfigRegistration\x12\x0c\n\x04name\x18\x02 \x01(\t\x12P\n\txpub_type\x18\x03 \x01(\x0e\x32=.shiftcrypto.bitbox02.BTCRegisterScriptConfigRequest.XPubType\"1\n\x08XPubType\x12\x11\n\rAUTO_ELECTRUM\x10\x00\x12\x12\n\x0e\x41UTO_XPUB_TPUB\x10\x01\"b\n\x14\x42TCPrevTxInitRequest\x12\x0f\n\x07version\x18\x01 \x01(\r\x12\x12\n\nnum_inputs\x18\x02 \x01(\r\x12\x13\n\x0bnum_outputs\x18\x03 \x01(\r\x12\x10\n\x08locktime\x18\x04 \x01(\r\"r\n\x15\x42TCPrevTxInputRequest\x12\x15\n\rprev_out_hash\x18\x01 \x01(\x0c\x12\x16\n\x0eprev_out_index\x18\x02 \x01(\r\x12\x18\n\x10signature_script\x18\x03 \x01(\x0c\x12\x10\n\x08sequence\x18\x04 \x01(\r\">\n\x16\x42TCPrevTxOutputRequest\x12\r\n\x05value\x18\x01 \x01(\x04\x12\x15\n\rpubkey_script\x18\x02 \x01(\x0c\"\xee\x01\n\x15\x42TCSignMessageRequest\x12+\n\x04\x63oin\x18\x01 \x01(\x0e\x32\x1d.shiftcrypto.bitbox02.BTCCoin\x12G\n\rscript_config\x18\x02 \x01(\x0b\x32\x30.shiftcrypto.bitbox02.BTCScriptConfigWithKeypath\x12\x0b\n\x03msg\x18\x03 \x01(\x0c\x12R\n\x15host_nonce_commitment\x18\x04 \x01(\x0b\x32\x33.shiftcrypto.bitbox02.AntiKleptoHostNonceCommitment\"+\n\x16\x42TCSignMessageResponse\x12\x11\n\tsignature\x18\x01 \x01(\x0c\"\xb6\x04\n\nBTCRequest\x12_\n\x1bis_script_config_registered\x18\x01 \x01(\x0b\x32\x38.shiftcrypto.bitbox02.BTCIsScriptConfigRegisteredRequestH\x00\x12V\n\x16register_script_config\x18\x02 \x01(\x0b\x32\x34.shiftcrypto.bitbox02.BTCRegisterScriptConfigRequestH\x00\x12\x41\n\x0bprevtx_init\x18\x03 \x01(\x0b\x32*.shiftcrypto.bitbox02.BTCPrevTxInitRequestH\x00\x12\x43\n\x0cprevtx_input\x18\x04 \x01(\x0b\x32+.shiftcrypto.bitbox02.BTCPrevTxInputRequestH\x00\x12\x45\n\rprevtx_output\x18\x05 \x01(\x0b\x32,.shiftcrypto.bitbox02.BTCPrevTxOutputRequestH\x00\x12\x43\n\x0csign_message\x18\x06 \x01(\x0b\x32+.shiftcrypto.bitbox02.BTCSignMessageRequestH\x00\x12P\n\x14\x61ntiklepto_signature\x18\x07 \x01(\x0b\x32\x30.shiftcrypto.bitbox02.AntiKleptoSignatureRequestH\x00\x42\t\n\x07request\"\x90\x03\n\x0b\x42TCResponse\x12\x33\n\x07success\x18\x01 \x01(\x0b\x32 .shiftcrypto.bitbox02.BTCSuccessH\x00\x12`\n\x1bis_script_config_registered\x18\x02 \x01(\x0b\x32\x39.shiftcrypto.bitbox02.BTCIsScriptConfigRegisteredResponseH\x00\x12>\n\tsign_next\x18\x03 \x01(\x0b\x32).shiftcrypto.bitbox02.BTCSignNextResponseH\x00\x12\x44\n\x0csign_message\x18\x04 \x01(\x0b\x32,.shiftcrypto.bitbox02.BTCSignMessageResponseH\x00\x12X\n\x1c\x61ntiklepto_signer_commitment\x18\x05 \x01(\x0b\x32\x30.shiftcrypto.bitbox02.AntiKleptoSignerCommitmentH\x00\x42\n\n\x08response*/\n\x07\x42TCCoin\x12\x07\n\x03\x42TC\x10\x00\x12\x08\n\x04TBTC\x10\x01\x12\x07\n\x03LTC\x10\x02\x12\x08\n\x04TLTC\x10\x03*R\n\rBTCOutputType\x12\x0b\n\x07UNKNOWN\x10\x00\x12\t\n\x05P2PKH\x10\x01\x12\x08\n\x04P2SH\x10\x02\x12\n\n\x06P2WPKH\x10\x03\x12\t\n\x05P2WSH\x10\x04\x12\x08\n\x04P2TR\x10\x05\x62\x06proto3')
   ,
-  dependencies=[common__pb2.DESCRIPTOR,])
+  dependencies=[common__pb2.DESCRIPTOR,antiklepto__pb2.DESCRIPTOR,])
 _sym_db.RegisterFileDescriptor(DESCRIPTOR)
 
 _BTCCOIN = _descriptor.EnumDescriptor(
@@ -51,8 +52,8 @@ _BTCCOIN = _descriptor.EnumDescriptor(
   ],
   containing_type=None,
   options=None,
-  serialized_start=2235,
-  serialized_end=2282,
+  serialized_start=4125,
+  serialized_end=4172,
 )
 _sym_db.RegisterEnumDescriptor(_BTCCOIN)
 
@@ -83,11 +84,15 @@ _BTCOUTPUTTYPE = _descriptor.EnumDescriptor(
       name='P2WSH', index=4, number=4,
       options=None,
       type=None),
+    _descriptor.EnumValueDescriptor(
+      name='P2TR', index=5, number=5,
+      options=None,
+      type=None),
   ],
   containing_type=None,
   options=None,
-  serialized_start=2284,
-  serialized_end=2356,
+  serialized_start=4174,
+  serialized_end=4256,
 )
 _sym_db.RegisterEnumDescriptor(_BTCOUTPUTTYPE)
 
@@ -101,7 +106,30 @@ P2PKH = 1
 P2SH = 2
 P2WPKH = 3
 P2WSH = 4
+P2TR = 5
 
+
+_BTCSCRIPTCONFIG_MULTISIG_SCRIPTTYPE = _descriptor.EnumDescriptor(
+  name='ScriptType',
+  full_name='shiftcrypto.bitbox02.BTCScriptConfig.Multisig.ScriptType',
+  filename=None,
+  file=DESCRIPTOR,
+  values=[
+    _descriptor.EnumValueDescriptor(
+      name='P2WSH', index=0, number=0,
+      options=None,
+      type=None),
+    _descriptor.EnumValueDescriptor(
+      name='P2WSH_P2SH', index=1, number=1,
+      options=None,
+      type=None),
+  ],
+  containing_type=None,
+  options=None,
+  serialized_start=407,
+  serialized_end=446,
+)
+_sym_db.RegisterEnumDescriptor(_BTCSCRIPTCONFIG_MULTISIG_SCRIPTTYPE)
 
 _BTCSCRIPTCONFIG_SIMPLETYPE = _descriptor.EnumDescriptor(
   name='SimpleType',
@@ -117,11 +145,15 @@ _BTCSCRIPTCONFIG_SIMPLETYPE = _descriptor.EnumDescriptor(
       name='P2WPKH', index=1, number=1,
       options=None,
       type=None),
+    _descriptor.EnumValueDescriptor(
+      name='P2TR', index=2, number=2,
+      options=None,
+      type=None),
   ],
   containing_type=None,
   options=None,
-  serialized_start=308,
-  serialized_end=349,
+  serialized_start=448,
+  serialized_end=499,
 )
 _sym_db.RegisterEnumDescriptor(_BTCSCRIPTCONFIG_SIMPLETYPE)
 
@@ -163,11 +195,19 @@ _BTCPUBREQUEST_XPUBTYPE = _descriptor.EnumDescriptor(
       name='CAPITAL_ZPUB', index=7, number=7,
       options=None,
       type=None),
+    _descriptor.EnumValueDescriptor(
+      name='CAPITAL_UPUB', index=8, number=8,
+      options=None,
+      type=None),
+    _descriptor.EnumValueDescriptor(
+      name='CAPITAL_YPUB', index=9, number=9,
+      options=None,
+      type=None),
   ],
   containing_type=None,
   options=None,
-  serialized_start=589,
-  serialized_end=695,
+  serialized_start=740,
+  serialized_end=882,
 )
 _sym_db.RegisterEnumDescriptor(_BTCPUBREQUEST_XPUBTYPE)
 
@@ -189,13 +229,51 @@ _BTCSIGNNEXTRESPONSE_TYPE = _descriptor.EnumDescriptor(
       name='DONE', index=2, number=2,
       options=None,
       type=None),
+    _descriptor.EnumValueDescriptor(
+      name='PREVTX_INIT', index=3, number=3,
+      options=None,
+      type=None),
+    _descriptor.EnumValueDescriptor(
+      name='PREVTX_INPUT', index=4, number=4,
+      options=None,
+      type=None),
+    _descriptor.EnumValueDescriptor(
+      name='PREVTX_OUTPUT', index=5, number=5,
+      options=None,
+      type=None),
+    _descriptor.EnumValueDescriptor(
+      name='HOST_NONCE', index=6, number=6,
+      options=None,
+      type=None),
   ],
   containing_type=None,
   options=None,
-  serialized_start=1081,
-  serialized_end=1120,
+  serialized_start=1473,
+  serialized_end=1582,
 )
 _sym_db.RegisterEnumDescriptor(_BTCSIGNNEXTRESPONSE_TYPE)
+
+_BTCREGISTERSCRIPTCONFIGREQUEST_XPUBTYPE = _descriptor.EnumDescriptor(
+  name='XPubType',
+  full_name='shiftcrypto.bitbox02.BTCRegisterScriptConfigRequest.XPubType',
+  filename=None,
+  file=DESCRIPTOR,
+  values=[
+    _descriptor.EnumValueDescriptor(
+      name='AUTO_ELECTRUM', index=0, number=0,
+      options=None,
+      type=None),
+    _descriptor.EnumValueDescriptor(
+      name='AUTO_XPUB_TPUB', index=1, number=1,
+      options=None,
+      type=None),
+  ],
+  containing_type=None,
+  options=None,
+  serialized_start=2536,
+  serialized_end=2585,
+)
+_sym_db.RegisterEnumDescriptor(_BTCREGISTERSCRIPTCONFIGREQUEST_XPUBTYPE)
 
 
 _BTCSCRIPTCONFIG_MULTISIG = _descriptor.Descriptor(
@@ -226,11 +304,19 @@ _BTCSCRIPTCONFIG_MULTISIG = _descriptor.Descriptor(
       message_type=None, enum_type=None, containing_type=None,
       is_extension=False, extension_scope=None,
       options=None),
+    _descriptor.FieldDescriptor(
+      name='script_type', full_name='shiftcrypto.bitbox02.BTCScriptConfig.Multisig.script_type', index=3,
+      number=4, type=14, cpp_type=8, label=1,
+      has_default_value=False, default_value=0,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
   ],
   extensions=[
   ],
   nested_types=[],
   enum_types=[
+    _BTCSCRIPTCONFIG_MULTISIG_SCRIPTTYPE,
   ],
   options=None,
   is_extendable=False,
@@ -238,8 +324,8 @@ _BTCSCRIPTCONFIG_MULTISIG = _descriptor.Descriptor(
   extension_ranges=[],
   oneofs=[
   ],
-  serialized_start=210,
-  serialized_end=306,
+  serialized_start=229,
+  serialized_end=446,
 )
 
 _BTCSCRIPTCONFIG = _descriptor.Descriptor(
@@ -279,8 +365,8 @@ _BTCSCRIPTCONFIG = _descriptor.Descriptor(
       name='config', full_name='shiftcrypto.bitbox02.BTCScriptConfig.config',
       index=0, containing_type=None, fields=[]),
   ],
-  serialized_start=50,
-  serialized_end=359,
+  serialized_start=68,
+  serialized_end=509,
 )
 
 
@@ -342,8 +428,46 @@ _BTCPUBREQUEST = _descriptor.Descriptor(
       name='output', full_name='shiftcrypto.bitbox02.BTCPubRequest.output',
       index=0, containing_type=None, fields=[]),
   ],
-  serialized_start=362,
-  serialized_end=705,
+  serialized_start=512,
+  serialized_end=892,
+)
+
+
+_BTCSCRIPTCONFIGWITHKEYPATH = _descriptor.Descriptor(
+  name='BTCScriptConfigWithKeypath',
+  full_name='shiftcrypto.bitbox02.BTCScriptConfigWithKeypath',
+  filename=None,
+  file=DESCRIPTOR,
+  containing_type=None,
+  fields=[
+    _descriptor.FieldDescriptor(
+      name='script_config', full_name='shiftcrypto.bitbox02.BTCScriptConfigWithKeypath.script_config', index=0,
+      number=2, type=11, cpp_type=10, label=1,
+      has_default_value=False, default_value=None,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='keypath', full_name='shiftcrypto.bitbox02.BTCScriptConfigWithKeypath.keypath', index=1,
+      number=3, type=13, cpp_type=3, label=3,
+      has_default_value=False, default_value=[],
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+  ],
+  extensions=[
+  ],
+  nested_types=[],
+  enum_types=[
+  ],
+  options=None,
+  is_extendable=False,
+  syntax='proto3',
+  extension_ranges=[],
+  oneofs=[
+  ],
+  serialized_start=894,
+  serialized_end=1001,
 )
 
 
@@ -362,42 +486,35 @@ _BTCSIGNINITREQUEST = _descriptor.Descriptor(
       is_extension=False, extension_scope=None,
       options=None),
     _descriptor.FieldDescriptor(
-      name='script_config', full_name='shiftcrypto.bitbox02.BTCSignInitRequest.script_config', index=1,
-      number=2, type=11, cpp_type=10, label=1,
-      has_default_value=False, default_value=None,
-      message_type=None, enum_type=None, containing_type=None,
-      is_extension=False, extension_scope=None,
-      options=None),
-    _descriptor.FieldDescriptor(
-      name='keypath_account', full_name='shiftcrypto.bitbox02.BTCSignInitRequest.keypath_account', index=2,
-      number=3, type=13, cpp_type=3, label=3,
+      name='script_configs', full_name='shiftcrypto.bitbox02.BTCSignInitRequest.script_configs', index=1,
+      number=2, type=11, cpp_type=10, label=3,
       has_default_value=False, default_value=[],
       message_type=None, enum_type=None, containing_type=None,
       is_extension=False, extension_scope=None,
       options=None),
     _descriptor.FieldDescriptor(
-      name='version', full_name='shiftcrypto.bitbox02.BTCSignInitRequest.version', index=3,
+      name='version', full_name='shiftcrypto.bitbox02.BTCSignInitRequest.version', index=2,
       number=4, type=13, cpp_type=3, label=1,
       has_default_value=False, default_value=0,
       message_type=None, enum_type=None, containing_type=None,
       is_extension=False, extension_scope=None,
       options=None),
     _descriptor.FieldDescriptor(
-      name='num_inputs', full_name='shiftcrypto.bitbox02.BTCSignInitRequest.num_inputs', index=4,
+      name='num_inputs', full_name='shiftcrypto.bitbox02.BTCSignInitRequest.num_inputs', index=3,
       number=5, type=13, cpp_type=3, label=1,
       has_default_value=False, default_value=0,
       message_type=None, enum_type=None, containing_type=None,
       is_extension=False, extension_scope=None,
       options=None),
     _descriptor.FieldDescriptor(
-      name='num_outputs', full_name='shiftcrypto.bitbox02.BTCSignInitRequest.num_outputs', index=5,
+      name='num_outputs', full_name='shiftcrypto.bitbox02.BTCSignInitRequest.num_outputs', index=4,
       number=6, type=13, cpp_type=3, label=1,
       has_default_value=False, default_value=0,
       message_type=None, enum_type=None, containing_type=None,
       is_extension=False, extension_scope=None,
       options=None),
     _descriptor.FieldDescriptor(
-      name='locktime', full_name='shiftcrypto.bitbox02.BTCSignInitRequest.locktime', index=6,
+      name='locktime', full_name='shiftcrypto.bitbox02.BTCSignInitRequest.locktime', index=5,
       number=7, type=13, cpp_type=3, label=1,
       has_default_value=False, default_value=0,
       message_type=None, enum_type=None, containing_type=None,
@@ -415,8 +532,8 @@ _BTCSIGNINITREQUEST = _descriptor.Descriptor(
   extension_ranges=[],
   oneofs=[
   ],
-  serialized_start=708,
-  serialized_end=936,
+  serialized_start=1004,
+  serialized_end=1219,
 )
 
 
@@ -455,6 +572,20 @@ _BTCSIGNNEXTRESPONSE = _descriptor.Descriptor(
       message_type=None, enum_type=None, containing_type=None,
       is_extension=False, extension_scope=None,
       options=None),
+    _descriptor.FieldDescriptor(
+      name='prev_index', full_name='shiftcrypto.bitbox02.BTCSignNextResponse.prev_index', index=4,
+      number=5, type=13, cpp_type=3, label=1,
+      has_default_value=False, default_value=0,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='anti_klepto_signer_commitment', full_name='shiftcrypto.bitbox02.BTCSignNextResponse.anti_klepto_signer_commitment', index=5,
+      number=6, type=11, cpp_type=10, label=1,
+      has_default_value=False, default_value=None,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
   ],
   extensions=[
   ],
@@ -468,8 +599,8 @@ _BTCSIGNNEXTRESPONSE = _descriptor.Descriptor(
   extension_ranges=[],
   oneofs=[
   ],
-  serialized_start=939,
-  serialized_end=1120,
+  serialized_start=1222,
+  serialized_end=1582,
 )
 
 
@@ -515,6 +646,20 @@ _BTCSIGNINPUTREQUEST = _descriptor.Descriptor(
       message_type=None, enum_type=None, containing_type=None,
       is_extension=False, extension_scope=None,
       options=None),
+    _descriptor.FieldDescriptor(
+      name='script_config_index', full_name='shiftcrypto.bitbox02.BTCSignInputRequest.script_config_index', index=5,
+      number=7, type=13, cpp_type=3, label=1,
+      has_default_value=False, default_value=0,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='host_nonce_commitment', full_name='shiftcrypto.bitbox02.BTCSignInputRequest.host_nonce_commitment', index=6,
+      number=8, type=11, cpp_type=10, label=1,
+      has_default_value=False, default_value=None,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
   ],
   extensions=[
   ],
@@ -527,8 +672,8 @@ _BTCSIGNINPUTREQUEST = _descriptor.Descriptor(
   extension_ranges=[],
   oneofs=[
   ],
-  serialized_start=1122,
-  serialized_end=1243,
+  serialized_start=1585,
+  serialized_end=1819,
 )
 
 
@@ -561,7 +706,7 @@ _BTCSIGNOUTPUTREQUEST = _descriptor.Descriptor(
       is_extension=False, extension_scope=None,
       options=None),
     _descriptor.FieldDescriptor(
-      name='hash', full_name='shiftcrypto.bitbox02.BTCSignOutputRequest.hash', index=3,
+      name='payload', full_name='shiftcrypto.bitbox02.BTCSignOutputRequest.payload', index=3,
       number=4, type=12, cpp_type=9, label=1,
       has_default_value=False, default_value=_b(""),
       message_type=None, enum_type=None, containing_type=None,
@@ -571,6 +716,13 @@ _BTCSIGNOUTPUTREQUEST = _descriptor.Descriptor(
       name='keypath', full_name='shiftcrypto.bitbox02.BTCSignOutputRequest.keypath', index=4,
       number=5, type=13, cpp_type=3, label=3,
       has_default_value=False, default_value=[],
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='script_config_index', full_name='shiftcrypto.bitbox02.BTCSignOutputRequest.script_config_index', index=5,
+      number=6, type=13, cpp_type=3, label=1,
+      has_default_value=False, default_value=0,
       message_type=None, enum_type=None, containing_type=None,
       is_extension=False, extension_scope=None,
       options=None),
@@ -586,8 +738,8 @@ _BTCSIGNOUTPUTREQUEST = _descriptor.Descriptor(
   extension_ranges=[],
   oneofs=[
   ],
-  serialized_start=1246,
-  serialized_end=1379,
+  serialized_start=1822,
+  serialized_end=1987,
 )
 
 
@@ -631,8 +783,8 @@ _BTCSCRIPTCONFIGREGISTRATION = _descriptor.Descriptor(
   extension_ranges=[],
   oneofs=[
   ],
-  serialized_start=1382,
-  serialized_end=1535,
+  serialized_start=1990,
+  serialized_end=2143,
 )
 
 
@@ -655,8 +807,8 @@ _BTCSUCCESS = _descriptor.Descriptor(
   extension_ranges=[],
   oneofs=[
   ],
-  serialized_start=1537,
-  serialized_end=1549,
+  serialized_start=2145,
+  serialized_end=2157,
 )
 
 
@@ -686,8 +838,8 @@ _BTCISSCRIPTCONFIGREGISTEREDREQUEST = _descriptor.Descriptor(
   extension_ranges=[],
   oneofs=[
   ],
-  serialized_start=1551,
-  serialized_end=1660,
+  serialized_start=2159,
+  serialized_end=2268,
 )
 
 
@@ -717,8 +869,8 @@ _BTCISSCRIPTCONFIGREGISTEREDRESPONSE = _descriptor.Descriptor(
   extension_ranges=[],
   oneofs=[
   ],
-  serialized_start=1662,
-  serialized_end=1722,
+  serialized_start=2270,
+  serialized_end=2330,
 )
 
 
@@ -743,6 +895,66 @@ _BTCREGISTERSCRIPTCONFIGREQUEST = _descriptor.Descriptor(
       message_type=None, enum_type=None, containing_type=None,
       is_extension=False, extension_scope=None,
       options=None),
+    _descriptor.FieldDescriptor(
+      name='xpub_type', full_name='shiftcrypto.bitbox02.BTCRegisterScriptConfigRequest.xpub_type', index=2,
+      number=3, type=14, cpp_type=8, label=1,
+      has_default_value=False, default_value=0,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+  ],
+  extensions=[
+  ],
+  nested_types=[],
+  enum_types=[
+    _BTCREGISTERSCRIPTCONFIGREQUEST_XPUBTYPE,
+  ],
+  options=None,
+  is_extendable=False,
+  syntax='proto3',
+  extension_ranges=[],
+  oneofs=[
+  ],
+  serialized_start=2333,
+  serialized_end=2585,
+)
+
+
+_BTCPREVTXINITREQUEST = _descriptor.Descriptor(
+  name='BTCPrevTxInitRequest',
+  full_name='shiftcrypto.bitbox02.BTCPrevTxInitRequest',
+  filename=None,
+  file=DESCRIPTOR,
+  containing_type=None,
+  fields=[
+    _descriptor.FieldDescriptor(
+      name='version', full_name='shiftcrypto.bitbox02.BTCPrevTxInitRequest.version', index=0,
+      number=1, type=13, cpp_type=3, label=1,
+      has_default_value=False, default_value=0,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='num_inputs', full_name='shiftcrypto.bitbox02.BTCPrevTxInitRequest.num_inputs', index=1,
+      number=2, type=13, cpp_type=3, label=1,
+      has_default_value=False, default_value=0,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='num_outputs', full_name='shiftcrypto.bitbox02.BTCPrevTxInitRequest.num_outputs', index=2,
+      number=3, type=13, cpp_type=3, label=1,
+      has_default_value=False, default_value=0,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='locktime', full_name='shiftcrypto.bitbox02.BTCPrevTxInitRequest.locktime', index=3,
+      number=4, type=13, cpp_type=3, label=1,
+      has_default_value=False, default_value=0,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
   ],
   extensions=[
   ],
@@ -755,8 +967,181 @@ _BTCREGISTERSCRIPTCONFIGREQUEST = _descriptor.Descriptor(
   extension_ranges=[],
   oneofs=[
   ],
-  serialized_start=1724,
-  serialized_end=1843,
+  serialized_start=2587,
+  serialized_end=2685,
+)
+
+
+_BTCPREVTXINPUTREQUEST = _descriptor.Descriptor(
+  name='BTCPrevTxInputRequest',
+  full_name='shiftcrypto.bitbox02.BTCPrevTxInputRequest',
+  filename=None,
+  file=DESCRIPTOR,
+  containing_type=None,
+  fields=[
+    _descriptor.FieldDescriptor(
+      name='prev_out_hash', full_name='shiftcrypto.bitbox02.BTCPrevTxInputRequest.prev_out_hash', index=0,
+      number=1, type=12, cpp_type=9, label=1,
+      has_default_value=False, default_value=_b(""),
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='prev_out_index', full_name='shiftcrypto.bitbox02.BTCPrevTxInputRequest.prev_out_index', index=1,
+      number=2, type=13, cpp_type=3, label=1,
+      has_default_value=False, default_value=0,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='signature_script', full_name='shiftcrypto.bitbox02.BTCPrevTxInputRequest.signature_script', index=2,
+      number=3, type=12, cpp_type=9, label=1,
+      has_default_value=False, default_value=_b(""),
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='sequence', full_name='shiftcrypto.bitbox02.BTCPrevTxInputRequest.sequence', index=3,
+      number=4, type=13, cpp_type=3, label=1,
+      has_default_value=False, default_value=0,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+  ],
+  extensions=[
+  ],
+  nested_types=[],
+  enum_types=[
+  ],
+  options=None,
+  is_extendable=False,
+  syntax='proto3',
+  extension_ranges=[],
+  oneofs=[
+  ],
+  serialized_start=2687,
+  serialized_end=2801,
+)
+
+
+_BTCPREVTXOUTPUTREQUEST = _descriptor.Descriptor(
+  name='BTCPrevTxOutputRequest',
+  full_name='shiftcrypto.bitbox02.BTCPrevTxOutputRequest',
+  filename=None,
+  file=DESCRIPTOR,
+  containing_type=None,
+  fields=[
+    _descriptor.FieldDescriptor(
+      name='value', full_name='shiftcrypto.bitbox02.BTCPrevTxOutputRequest.value', index=0,
+      number=1, type=4, cpp_type=4, label=1,
+      has_default_value=False, default_value=0,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='pubkey_script', full_name='shiftcrypto.bitbox02.BTCPrevTxOutputRequest.pubkey_script', index=1,
+      number=2, type=12, cpp_type=9, label=1,
+      has_default_value=False, default_value=_b(""),
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+  ],
+  extensions=[
+  ],
+  nested_types=[],
+  enum_types=[
+  ],
+  options=None,
+  is_extendable=False,
+  syntax='proto3',
+  extension_ranges=[],
+  oneofs=[
+  ],
+  serialized_start=2803,
+  serialized_end=2865,
+)
+
+
+_BTCSIGNMESSAGEREQUEST = _descriptor.Descriptor(
+  name='BTCSignMessageRequest',
+  full_name='shiftcrypto.bitbox02.BTCSignMessageRequest',
+  filename=None,
+  file=DESCRIPTOR,
+  containing_type=None,
+  fields=[
+    _descriptor.FieldDescriptor(
+      name='coin', full_name='shiftcrypto.bitbox02.BTCSignMessageRequest.coin', index=0,
+      number=1, type=14, cpp_type=8, label=1,
+      has_default_value=False, default_value=0,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='script_config', full_name='shiftcrypto.bitbox02.BTCSignMessageRequest.script_config', index=1,
+      number=2, type=11, cpp_type=10, label=1,
+      has_default_value=False, default_value=None,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='msg', full_name='shiftcrypto.bitbox02.BTCSignMessageRequest.msg', index=2,
+      number=3, type=12, cpp_type=9, label=1,
+      has_default_value=False, default_value=_b(""),
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='host_nonce_commitment', full_name='shiftcrypto.bitbox02.BTCSignMessageRequest.host_nonce_commitment', index=3,
+      number=4, type=11, cpp_type=10, label=1,
+      has_default_value=False, default_value=None,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+  ],
+  extensions=[
+  ],
+  nested_types=[],
+  enum_types=[
+  ],
+  options=None,
+  is_extendable=False,
+  syntax='proto3',
+  extension_ranges=[],
+  oneofs=[
+  ],
+  serialized_start=2868,
+  serialized_end=3106,
+)
+
+
+_BTCSIGNMESSAGERESPONSE = _descriptor.Descriptor(
+  name='BTCSignMessageResponse',
+  full_name='shiftcrypto.bitbox02.BTCSignMessageResponse',
+  filename=None,
+  file=DESCRIPTOR,
+  containing_type=None,
+  fields=[
+    _descriptor.FieldDescriptor(
+      name='signature', full_name='shiftcrypto.bitbox02.BTCSignMessageResponse.signature', index=0,
+      number=1, type=12, cpp_type=9, label=1,
+      has_default_value=False, default_value=_b(""),
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+  ],
+  extensions=[
+  ],
+  nested_types=[],
+  enum_types=[
+  ],
+  options=None,
+  is_extendable=False,
+  syntax='proto3',
+  extension_ranges=[],
+  oneofs=[
+  ],
+  serialized_start=3108,
+  serialized_end=3151,
 )
 
 
@@ -781,6 +1166,41 @@ _BTCREQUEST = _descriptor.Descriptor(
       message_type=None, enum_type=None, containing_type=None,
       is_extension=False, extension_scope=None,
       options=None),
+    _descriptor.FieldDescriptor(
+      name='prevtx_init', full_name='shiftcrypto.bitbox02.BTCRequest.prevtx_init', index=2,
+      number=3, type=11, cpp_type=10, label=1,
+      has_default_value=False, default_value=None,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='prevtx_input', full_name='shiftcrypto.bitbox02.BTCRequest.prevtx_input', index=3,
+      number=4, type=11, cpp_type=10, label=1,
+      has_default_value=False, default_value=None,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='prevtx_output', full_name='shiftcrypto.bitbox02.BTCRequest.prevtx_output', index=4,
+      number=5, type=11, cpp_type=10, label=1,
+      has_default_value=False, default_value=None,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='sign_message', full_name='shiftcrypto.bitbox02.BTCRequest.sign_message', index=5,
+      number=6, type=11, cpp_type=10, label=1,
+      has_default_value=False, default_value=None,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='antiklepto_signature', full_name='shiftcrypto.bitbox02.BTCRequest.antiklepto_signature', index=6,
+      number=7, type=11, cpp_type=10, label=1,
+      has_default_value=False, default_value=None,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
   ],
   extensions=[
   ],
@@ -796,8 +1216,8 @@ _BTCREQUEST = _descriptor.Descriptor(
       name='request', full_name='shiftcrypto.bitbox02.BTCRequest.request',
       index=0, containing_type=None, fields=[]),
   ],
-  serialized_start=1846,
-  serialized_end=2054,
+  serialized_start=3154,
+  serialized_end=3720,
 )
 
 
@@ -822,6 +1242,27 @@ _BTCRESPONSE = _descriptor.Descriptor(
       message_type=None, enum_type=None, containing_type=None,
       is_extension=False, extension_scope=None,
       options=None),
+    _descriptor.FieldDescriptor(
+      name='sign_next', full_name='shiftcrypto.bitbox02.BTCResponse.sign_next', index=2,
+      number=3, type=11, cpp_type=10, label=1,
+      has_default_value=False, default_value=None,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='sign_message', full_name='shiftcrypto.bitbox02.BTCResponse.sign_message', index=3,
+      number=4, type=11, cpp_type=10, label=1,
+      has_default_value=False, default_value=None,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
+    _descriptor.FieldDescriptor(
+      name='antiklepto_signer_commitment', full_name='shiftcrypto.bitbox02.BTCResponse.antiklepto_signer_commitment', index=4,
+      number=5, type=11, cpp_type=10, label=1,
+      has_default_value=False, default_value=None,
+      message_type=None, enum_type=None, containing_type=None,
+      is_extension=False, extension_scope=None,
+      options=None),
   ],
   extensions=[
   ],
@@ -837,12 +1278,14 @@ _BTCRESPONSE = _descriptor.Descriptor(
       name='response', full_name='shiftcrypto.bitbox02.BTCResponse.response',
       index=0, containing_type=None, fields=[]),
   ],
-  serialized_start=2057,
-  serialized_end=2233,
+  serialized_start=3723,
+  serialized_end=4123,
 )
 
 _BTCSCRIPTCONFIG_MULTISIG.fields_by_name['xpubs'].message_type = common__pb2._XPUB
+_BTCSCRIPTCONFIG_MULTISIG.fields_by_name['script_type'].enum_type = _BTCSCRIPTCONFIG_MULTISIG_SCRIPTTYPE
 _BTCSCRIPTCONFIG_MULTISIG.containing_type = _BTCSCRIPTCONFIG
+_BTCSCRIPTCONFIG_MULTISIG_SCRIPTTYPE.containing_type = _BTCSCRIPTCONFIG_MULTISIG
 _BTCSCRIPTCONFIG.fields_by_name['simple_type'].enum_type = _BTCSCRIPTCONFIG_SIMPLETYPE
 _BTCSCRIPTCONFIG.fields_by_name['multisig'].message_type = _BTCSCRIPTCONFIG_MULTISIG
 _BTCSCRIPTCONFIG_SIMPLETYPE.containing_type = _BTCSCRIPTCONFIG
@@ -862,33 +1305,74 @@ _BTCPUBREQUEST.fields_by_name['xpub_type'].containing_oneof = _BTCPUBREQUEST.one
 _BTCPUBREQUEST.oneofs_by_name['output'].fields.append(
   _BTCPUBREQUEST.fields_by_name['script_config'])
 _BTCPUBREQUEST.fields_by_name['script_config'].containing_oneof = _BTCPUBREQUEST.oneofs_by_name['output']
+_BTCSCRIPTCONFIGWITHKEYPATH.fields_by_name['script_config'].message_type = _BTCSCRIPTCONFIG
 _BTCSIGNINITREQUEST.fields_by_name['coin'].enum_type = _BTCCOIN
-_BTCSIGNINITREQUEST.fields_by_name['script_config'].message_type = _BTCSCRIPTCONFIG
+_BTCSIGNINITREQUEST.fields_by_name['script_configs'].message_type = _BTCSCRIPTCONFIGWITHKEYPATH
 _BTCSIGNNEXTRESPONSE.fields_by_name['type'].enum_type = _BTCSIGNNEXTRESPONSE_TYPE
+_BTCSIGNNEXTRESPONSE.fields_by_name['anti_klepto_signer_commitment'].message_type = antiklepto__pb2._ANTIKLEPTOSIGNERCOMMITMENT
 _BTCSIGNNEXTRESPONSE_TYPE.containing_type = _BTCSIGNNEXTRESPONSE
+_BTCSIGNINPUTREQUEST.fields_by_name['host_nonce_commitment'].message_type = antiklepto__pb2._ANTIKLEPTOHOSTNONCECOMMITMENT
 _BTCSIGNOUTPUTREQUEST.fields_by_name['type'].enum_type = _BTCOUTPUTTYPE
 _BTCSCRIPTCONFIGREGISTRATION.fields_by_name['coin'].enum_type = _BTCCOIN
 _BTCSCRIPTCONFIGREGISTRATION.fields_by_name['script_config'].message_type = _BTCSCRIPTCONFIG
 _BTCISSCRIPTCONFIGREGISTEREDREQUEST.fields_by_name['registration'].message_type = _BTCSCRIPTCONFIGREGISTRATION
 _BTCREGISTERSCRIPTCONFIGREQUEST.fields_by_name['registration'].message_type = _BTCSCRIPTCONFIGREGISTRATION
+_BTCREGISTERSCRIPTCONFIGREQUEST.fields_by_name['xpub_type'].enum_type = _BTCREGISTERSCRIPTCONFIGREQUEST_XPUBTYPE
+_BTCREGISTERSCRIPTCONFIGREQUEST_XPUBTYPE.containing_type = _BTCREGISTERSCRIPTCONFIGREQUEST
+_BTCSIGNMESSAGEREQUEST.fields_by_name['coin'].enum_type = _BTCCOIN
+_BTCSIGNMESSAGEREQUEST.fields_by_name['script_config'].message_type = _BTCSCRIPTCONFIGWITHKEYPATH
+_BTCSIGNMESSAGEREQUEST.fields_by_name['host_nonce_commitment'].message_type = antiklepto__pb2._ANTIKLEPTOHOSTNONCECOMMITMENT
 _BTCREQUEST.fields_by_name['is_script_config_registered'].message_type = _BTCISSCRIPTCONFIGREGISTEREDREQUEST
 _BTCREQUEST.fields_by_name['register_script_config'].message_type = _BTCREGISTERSCRIPTCONFIGREQUEST
+_BTCREQUEST.fields_by_name['prevtx_init'].message_type = _BTCPREVTXINITREQUEST
+_BTCREQUEST.fields_by_name['prevtx_input'].message_type = _BTCPREVTXINPUTREQUEST
+_BTCREQUEST.fields_by_name['prevtx_output'].message_type = _BTCPREVTXOUTPUTREQUEST
+_BTCREQUEST.fields_by_name['sign_message'].message_type = _BTCSIGNMESSAGEREQUEST
+_BTCREQUEST.fields_by_name['antiklepto_signature'].message_type = antiklepto__pb2._ANTIKLEPTOSIGNATUREREQUEST
 _BTCREQUEST.oneofs_by_name['request'].fields.append(
   _BTCREQUEST.fields_by_name['is_script_config_registered'])
 _BTCREQUEST.fields_by_name['is_script_config_registered'].containing_oneof = _BTCREQUEST.oneofs_by_name['request']
 _BTCREQUEST.oneofs_by_name['request'].fields.append(
   _BTCREQUEST.fields_by_name['register_script_config'])
 _BTCREQUEST.fields_by_name['register_script_config'].containing_oneof = _BTCREQUEST.oneofs_by_name['request']
+_BTCREQUEST.oneofs_by_name['request'].fields.append(
+  _BTCREQUEST.fields_by_name['prevtx_init'])
+_BTCREQUEST.fields_by_name['prevtx_init'].containing_oneof = _BTCREQUEST.oneofs_by_name['request']
+_BTCREQUEST.oneofs_by_name['request'].fields.append(
+  _BTCREQUEST.fields_by_name['prevtx_input'])
+_BTCREQUEST.fields_by_name['prevtx_input'].containing_oneof = _BTCREQUEST.oneofs_by_name['request']
+_BTCREQUEST.oneofs_by_name['request'].fields.append(
+  _BTCREQUEST.fields_by_name['prevtx_output'])
+_BTCREQUEST.fields_by_name['prevtx_output'].containing_oneof = _BTCREQUEST.oneofs_by_name['request']
+_BTCREQUEST.oneofs_by_name['request'].fields.append(
+  _BTCREQUEST.fields_by_name['sign_message'])
+_BTCREQUEST.fields_by_name['sign_message'].containing_oneof = _BTCREQUEST.oneofs_by_name['request']
+_BTCREQUEST.oneofs_by_name['request'].fields.append(
+  _BTCREQUEST.fields_by_name['antiklepto_signature'])
+_BTCREQUEST.fields_by_name['antiklepto_signature'].containing_oneof = _BTCREQUEST.oneofs_by_name['request']
 _BTCRESPONSE.fields_by_name['success'].message_type = _BTCSUCCESS
 _BTCRESPONSE.fields_by_name['is_script_config_registered'].message_type = _BTCISSCRIPTCONFIGREGISTEREDRESPONSE
+_BTCRESPONSE.fields_by_name['sign_next'].message_type = _BTCSIGNNEXTRESPONSE
+_BTCRESPONSE.fields_by_name['sign_message'].message_type = _BTCSIGNMESSAGERESPONSE
+_BTCRESPONSE.fields_by_name['antiklepto_signer_commitment'].message_type = antiklepto__pb2._ANTIKLEPTOSIGNERCOMMITMENT
 _BTCRESPONSE.oneofs_by_name['response'].fields.append(
   _BTCRESPONSE.fields_by_name['success'])
 _BTCRESPONSE.fields_by_name['success'].containing_oneof = _BTCRESPONSE.oneofs_by_name['response']
 _BTCRESPONSE.oneofs_by_name['response'].fields.append(
   _BTCRESPONSE.fields_by_name['is_script_config_registered'])
 _BTCRESPONSE.fields_by_name['is_script_config_registered'].containing_oneof = _BTCRESPONSE.oneofs_by_name['response']
+_BTCRESPONSE.oneofs_by_name['response'].fields.append(
+  _BTCRESPONSE.fields_by_name['sign_next'])
+_BTCRESPONSE.fields_by_name['sign_next'].containing_oneof = _BTCRESPONSE.oneofs_by_name['response']
+_BTCRESPONSE.oneofs_by_name['response'].fields.append(
+  _BTCRESPONSE.fields_by_name['sign_message'])
+_BTCRESPONSE.fields_by_name['sign_message'].containing_oneof = _BTCRESPONSE.oneofs_by_name['response']
+_BTCRESPONSE.oneofs_by_name['response'].fields.append(
+  _BTCRESPONSE.fields_by_name['antiklepto_signer_commitment'])
+_BTCRESPONSE.fields_by_name['antiklepto_signer_commitment'].containing_oneof = _BTCRESPONSE.oneofs_by_name['response']
 DESCRIPTOR.message_types_by_name['BTCScriptConfig'] = _BTCSCRIPTCONFIG
 DESCRIPTOR.message_types_by_name['BTCPubRequest'] = _BTCPUBREQUEST
+DESCRIPTOR.message_types_by_name['BTCScriptConfigWithKeypath'] = _BTCSCRIPTCONFIGWITHKEYPATH
 DESCRIPTOR.message_types_by_name['BTCSignInitRequest'] = _BTCSIGNINITREQUEST
 DESCRIPTOR.message_types_by_name['BTCSignNextResponse'] = _BTCSIGNNEXTRESPONSE
 DESCRIPTOR.message_types_by_name['BTCSignInputRequest'] = _BTCSIGNINPUTREQUEST
@@ -898,6 +1382,11 @@ DESCRIPTOR.message_types_by_name['BTCSuccess'] = _BTCSUCCESS
 DESCRIPTOR.message_types_by_name['BTCIsScriptConfigRegisteredRequest'] = _BTCISSCRIPTCONFIGREGISTEREDREQUEST
 DESCRIPTOR.message_types_by_name['BTCIsScriptConfigRegisteredResponse'] = _BTCISSCRIPTCONFIGREGISTEREDRESPONSE
 DESCRIPTOR.message_types_by_name['BTCRegisterScriptConfigRequest'] = _BTCREGISTERSCRIPTCONFIGREQUEST
+DESCRIPTOR.message_types_by_name['BTCPrevTxInitRequest'] = _BTCPREVTXINITREQUEST
+DESCRIPTOR.message_types_by_name['BTCPrevTxInputRequest'] = _BTCPREVTXINPUTREQUEST
+DESCRIPTOR.message_types_by_name['BTCPrevTxOutputRequest'] = _BTCPREVTXOUTPUTREQUEST
+DESCRIPTOR.message_types_by_name['BTCSignMessageRequest'] = _BTCSIGNMESSAGEREQUEST
+DESCRIPTOR.message_types_by_name['BTCSignMessageResponse'] = _BTCSIGNMESSAGERESPONSE
 DESCRIPTOR.message_types_by_name['BTCRequest'] = _BTCREQUEST
 DESCRIPTOR.message_types_by_name['BTCResponse'] = _BTCRESPONSE
 DESCRIPTOR.enum_types_by_name['BTCCoin'] = _BTCCOIN
@@ -924,6 +1413,13 @@ BTCPubRequest = _reflection.GeneratedProtocolMessageType('BTCPubRequest', (_mess
   # @@protoc_insertion_point(class_scope:shiftcrypto.bitbox02.BTCPubRequest)
   ))
 _sym_db.RegisterMessage(BTCPubRequest)
+
+BTCScriptConfigWithKeypath = _reflection.GeneratedProtocolMessageType('BTCScriptConfigWithKeypath', (_message.Message,), dict(
+  DESCRIPTOR = _BTCSCRIPTCONFIGWITHKEYPATH,
+  __module__ = 'btc_pb2'
+  # @@protoc_insertion_point(class_scope:shiftcrypto.bitbox02.BTCScriptConfigWithKeypath)
+  ))
+_sym_db.RegisterMessage(BTCScriptConfigWithKeypath)
 
 BTCSignInitRequest = _reflection.GeneratedProtocolMessageType('BTCSignInitRequest', (_message.Message,), dict(
   DESCRIPTOR = _BTCSIGNINITREQUEST,
@@ -987,6 +1483,41 @@ BTCRegisterScriptConfigRequest = _reflection.GeneratedProtocolMessageType('BTCRe
   # @@protoc_insertion_point(class_scope:shiftcrypto.bitbox02.BTCRegisterScriptConfigRequest)
   ))
 _sym_db.RegisterMessage(BTCRegisterScriptConfigRequest)
+
+BTCPrevTxInitRequest = _reflection.GeneratedProtocolMessageType('BTCPrevTxInitRequest', (_message.Message,), dict(
+  DESCRIPTOR = _BTCPREVTXINITREQUEST,
+  __module__ = 'btc_pb2'
+  # @@protoc_insertion_point(class_scope:shiftcrypto.bitbox02.BTCPrevTxInitRequest)
+  ))
+_sym_db.RegisterMessage(BTCPrevTxInitRequest)
+
+BTCPrevTxInputRequest = _reflection.GeneratedProtocolMessageType('BTCPrevTxInputRequest', (_message.Message,), dict(
+  DESCRIPTOR = _BTCPREVTXINPUTREQUEST,
+  __module__ = 'btc_pb2'
+  # @@protoc_insertion_point(class_scope:shiftcrypto.bitbox02.BTCPrevTxInputRequest)
+  ))
+_sym_db.RegisterMessage(BTCPrevTxInputRequest)
+
+BTCPrevTxOutputRequest = _reflection.GeneratedProtocolMessageType('BTCPrevTxOutputRequest', (_message.Message,), dict(
+  DESCRIPTOR = _BTCPREVTXOUTPUTREQUEST,
+  __module__ = 'btc_pb2'
+  # @@protoc_insertion_point(class_scope:shiftcrypto.bitbox02.BTCPrevTxOutputRequest)
+  ))
+_sym_db.RegisterMessage(BTCPrevTxOutputRequest)
+
+BTCSignMessageRequest = _reflection.GeneratedProtocolMessageType('BTCSignMessageRequest', (_message.Message,), dict(
+  DESCRIPTOR = _BTCSIGNMESSAGEREQUEST,
+  __module__ = 'btc_pb2'
+  # @@protoc_insertion_point(class_scope:shiftcrypto.bitbox02.BTCSignMessageRequest)
+  ))
+_sym_db.RegisterMessage(BTCSignMessageRequest)
+
+BTCSignMessageResponse = _reflection.GeneratedProtocolMessageType('BTCSignMessageResponse', (_message.Message,), dict(
+  DESCRIPTOR = _BTCSIGNMESSAGERESPONSE,
+  __module__ = 'btc_pb2'
+  # @@protoc_insertion_point(class_scope:shiftcrypto.bitbox02.BTCSignMessageResponse)
+  ))
+_sym_db.RegisterMessage(BTCSignMessageResponse)
 
 BTCRequest = _reflection.GeneratedProtocolMessageType('BTCRequest', (_message.Message,), dict(
   DESCRIPTOR = _BTCREQUEST,

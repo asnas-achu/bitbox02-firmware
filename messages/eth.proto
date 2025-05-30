@@ -13,8 +13,10 @@
 // limitations under the License.
 
 syntax = "proto3";
+package shiftcrypto.bitbox02;
 
 import "common.proto";
+import "antiklepto.proto";
 
 enum ETHCoin {
   ETH = 0;
@@ -24,6 +26,7 @@ enum ETHCoin {
 
 message ETHPubRequest {
   repeated uint32 keypath = 1;
+  // Deprecated: use chain_id instead.
   ETHCoin coin = 2;
   enum OutputType {
     ADDRESS = 0;
@@ -32,9 +35,12 @@ message ETHPubRequest {
   OutputType output_type = 3;
   bool display = 4;
   bytes contract_address = 5;
+  // If non-zero, `coin` is ignored and `chain_id` is used to identify the network.
+  uint64 chain_id = 6;
 }
 
 message ETHSignRequest {
+  // Deprecated: use chain_id instead.
   ETHCoin coin = 1;
   repeated uint32 keypath = 2;
   bytes nonce = 3; // smallest big endian serialization, max. 16 bytes
@@ -43,12 +49,19 @@ message ETHSignRequest {
   bytes recipient = 6; // 20 byte recipient
   bytes value = 7; // smallest big endian serialization, max. 32 bytes
   bytes data = 8;
+  AntiKleptoHostNonceCommitment host_nonce_commitment = 9;
+  // If non-zero, `coin` is ignored and `chain_id` is used to identify the network.
+  uint64 chain_id = 10;
 }
 
 message ETHSignMessageRequest {
+  // Deprecated: use chain_id instead.
   ETHCoin coin = 1;
   repeated uint32 keypath = 2;
   bytes msg = 3;
+  AntiKleptoHostNonceCommitment host_nonce_commitment = 4;
+  // If non-zero, `coin` is ignored and `chain_id` is used to identify the network.
+  uint64 chain_id = 5;
 }
 
 message ETHSignResponse {
@@ -60,6 +73,7 @@ message ETHRequest {
     ETHPubRequest pub = 1;
     ETHSignRequest sign = 2;
     ETHSignMessageRequest sign_msg = 3;
+    AntiKleptoSignatureRequest antiklepto_signature = 4;
   }
 }
 
@@ -67,5 +81,6 @@ message ETHResponse {
   oneof response {
     PubResponse pub = 1;
     ETHSignResponse sign = 2;
+    AntiKleptoSignerCommitment antiklepto_signer_commitment = 3;
   }
 }

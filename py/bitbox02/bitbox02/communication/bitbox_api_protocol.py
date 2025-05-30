@@ -21,7 +21,7 @@ import base64
 import binascii
 import hashlib
 import time
-from typing import Callable, Optional, List, Dict, Tuple, Union
+from typing import Callable, Optional, Dict, Tuple, Union, Sequence
 from typing_extensions import TypedDict
 
 import ecdsa
@@ -83,7 +83,7 @@ class AttestationPubkeyInfo(TypedDict):
     accepted_bootloader_hash: Optional[bytes]
 
 
-ATTESTATION_PUBKEYS: List[AttestationPubkeyInfo] = [
+ATTESTATION_PUBKEYS: Sequence[AttestationPubkeyInfo] = [
     {
         "pubkey": binascii.unhexlify(
             "04074ff1273b36c24e80fe3d59e0e897a81732d3f8e9cd07e17e9fc06319cd16b"
@@ -128,6 +128,34 @@ ATTESTATION_PUBKEYS: List[AttestationPubkeyInfo] = [
             "e8fa0bd5fc80b86b9f1ea983664df33b27f6f95855d79fb43248ee4c3d3e6be6"
         ),
     },
+    {
+        "pubkey": binascii.unhexlify(
+            "0422491e19766bd96a56e3f2f3926a6c57b89209ff47bd10e523b223ff65ab9af"
+            "11c0a5f62c187514f2117ce772de90f9901ee122af78e69bbc4d29eec811be8ec"
+        ),
+        "accepted_bootloader_hash": None,
+    },
+    {
+        "pubkey": binascii.unhexlify(
+            "049f1b7180014b6de60d41f16a3c0a37b20146585e4884960249d30f3cd68c74d"
+            "04420d0cedef5719d6b1529b085ecd534fa6c1690be5eb1b3331bc57b5db224dc"
+        ),
+        "accepted_bootloader_hash": None,
+    },
+    {
+        "pubkey": binascii.unhexlify(
+            "04adaa011a4ced11310728abb64f09636267ce0b05782da6d3eeaf987cec7c64f"
+            "279ad55327184f9e5b4a1e53089b31bcc65032dad7205325f41ed3d9fdfba1f88"
+        ),
+        "accepted_bootloader_hash": None,
+    },
+    {
+        "pubkey": binascii.unhexlify(
+            "044a70e663d7fe5fe0d4cbbb752883e35222b8d7d7bffdaa8d591995d1252528a"
+            "4e9a3e4d5220d485021728b3cdad4fccc681a6ddeea8e2f7c55b4acde8d53573d"
+        ),
+        "accepted_bootloader_hash": None,
+    },
 ]
 
 ATTESTATION_PUBKEYS_MAP: Dict[bytes, AttestationPubkeyInfo] = {
@@ -144,30 +172,23 @@ OP_NOISE_MSG = b"n"
 RESPONSE_SUCCESS = b"\x00"
 RESPONSE_FAILURE = b"\x01"
 
-MIN_SUPPORTED_BITBOX02_MULTI_FIRMWARE_VERSION = semver.VersionInfo(6, 1, 0)
-MIN_SUPPORTED_BITBOX02_BTCONLY_FIRMWARE_VERSION = semver.VersionInfo(6, 1, 0)
-MIN_UNSUPPORTED_BITBOX02_MULTI_FIRMWARE_VERSION = semver.VersionInfo(8, 0, 0)
-MIN_UNSUPPORTED_BITBOX02_BTCONLY_FIRMWARE_VERSION = semver.VersionInfo(8, 0, 0)
+MIN_SUPPORTED_BITBOX02_MULTI_FIRMWARE_VERSION = semver.VersionInfo(9, 0, 0)
+MIN_SUPPORTED_BITBOX02_BTCONLY_FIRMWARE_VERSION = semver.VersionInfo(9, 0, 0)
+MIN_UNSUPPORTED_BITBOX02_MULTI_FIRMWARE_VERSION = semver.VersionInfo(10, 0, 0)
+MIN_UNSUPPORTED_BITBOX02_BTCONLY_FIRMWARE_VERSION = semver.VersionInfo(10, 0, 0)
 
 
 class Platform(enum.Enum):
-    """ Available hardware platforms """
+    """Available hardware platforms"""
 
     BITBOX02 = "bitbox02"
-    BITBOXBASE = "bitboxbase"
 
 
 class BitBox02Edition(enum.Enum):
-    """ Editions for the BitBox02 platform """
+    """Editions for the BitBox02 platform"""
 
     MULTI = "multi"
     BTCONLY = "btconly"
-
-
-class BitBoxBaseEdition(enum.Enum):
-    """ Editions for the BitBoxBase platform """
-
-    STANDARD = "standard"
 
 
 class Bitbox02Exception(Exception):
@@ -206,8 +227,17 @@ class LibraryVersionOutdatedException(Exception):
         )
 
 
+class UnsupportedException(Exception):
+    def __init__(self, need_atleast: semver.VersionInfo):
+        super().__init__(
+            "This feature is supported from firmware version {}. Please upgrade your firmware.".format(
+                need_atleast
+            )
+        )
+
+
 class BitBoxNoiseConfig:
-    """ Stores Functions required setup a noise connection """
+    """Stores Functions required setup a noise connection"""
 
     # pylint: disable=no-self-use,unused-argument
     def show_pairing(self, code: str, device_response: Callable[[], bool]) -> bool:
@@ -262,13 +292,11 @@ class BitBoxProtocol(ABC):
 
     @abstractmethod
     def _encode_noise_request(self, encrypted_msg: bytes) -> bytes:
-        """ Encapsulates an OP_NOISE_MSG message. """
-        ...
+        """Encapsulates an OP_NOISE_MSG message."""
 
     @abstractmethod
     def _decode_noise_response(self, encrypted_msg: bytes) -> Tuple[bytes, bytes]:
-        """ De-encapsulate an OP_NOISE_MSG response. """
-        ...
+        """De-encapsulate an OP_NOISE_MSG response."""
 
     @abstractmethod
     def _handshake_query(self, req: bytes) -> Tuple[bytes, bytes]:
@@ -277,7 +305,6 @@ class BitBoxProtocol(ABC):
         request data.
         Returns a pair (response status, response data).
         """
-        ...
 
     def encrypted_query(self, msg: bytes) -> bytes:
         """
@@ -340,7 +367,7 @@ class BitBoxProtocol(ABC):
                     return True
                 if device_response == RESPONSE_FAILURE:
                     return False
-                raise Exception(f"Unexpected pairing response: f{device_response}")
+                raise Exception(f"Unexpected pairing response: f{repr(device_response)}")
 
             client_response_success = noise_config.show_pairing(
                 "{} {}\n{} {}".format(
@@ -364,18 +391,16 @@ class BitBoxProtocol(ABC):
         Executes an unlock query.
         Returns the bytes containing the response status.
         """
-        ...
 
     @abstractmethod
     def cancel_outstanding_request(self) -> None:
         """
         Aborts/force close the outstanding request on the device.
         """
-        ...
 
 
 class BitBoxProtocolV1(BitBoxProtocol):
-    """ BitBox Protocol from firmware V1.0.0 onwards. """
+    """BitBox Protocol from firmware V1.0.0 onwards."""
 
     def unlock_query(self) -> None:
         raise NotImplementedError("unlock_query is not supported in BitBox protocol V1")
@@ -406,35 +431,35 @@ class BitBoxProtocolV1(BitBoxProtocol):
 
 
 class BitBoxProtocolV2(BitBoxProtocolV1):
-    """ BitBox Protocol from firmware V2.0.0 onwards. """
+    """BitBox Protocol from firmware V2.0.0 onwards."""
 
     def unlock_query(self) -> None:
         unlock_data = self._raw_query(OP_UNLOCK)
         if len(unlock_data) != 0:
-            raise ValueError(f"OP_UNLOCK (V2) replied with wrong length.")
+            raise ValueError("OP_UNLOCK (V2) replied with wrong length.")
 
 
 class BitBoxProtocolV3(BitBoxProtocolV2):
-    """ BitBox Protocol from firmware V3.0.0 onwards. """
+    """BitBox Protocol from firmware V3.0.0 onwards."""
 
     def unlock_query(self) -> None:
         unlock_result, unlock_data = self.query(OP_UNLOCK, b"")
         if len(unlock_data) != 0:
-            raise ValueError(f"OP_UNLOCK (V3) replied with wrong length.")
+            raise ValueError("OP_UNLOCK (V3) replied with wrong length.")
         if unlock_result == RESPONSE_FAILURE:
             self.close()
             raise Exception("Unlock process aborted")
 
 
 class BitBoxProtocolV4(BitBoxProtocolV3):
-    """ BitBox Protocol from firmware V4.0.0 onwards. """
+    """BitBox Protocol from firmware V4.0.0 onwards."""
 
     def _encode_noise_request(self, encrypted_msg: bytes) -> bytes:
         return OP_NOISE_MSG + encrypted_msg
 
 
 class BitBoxProtocolV7(BitBoxProtocolV4):
-    """ Noise Protocol from firmware V7.0.0 onwards. """
+    """Noise Protocol from firmware V7.0.0 onwards."""
 
     def __init__(self, transport: TransportLayer):
         super().__init__(transport)
@@ -488,7 +513,7 @@ class BitBoxProtocolV7(BitBoxProtocolV4):
             if status not in [HwwResponseCode.RSP_NOT_READY, HwwResponseCode.RSP_ACK]:
                 # We should never receive a NACK unless some internal error occurs.
                 raise Exception(
-                    "Unexpected response from HWW stack during retry ({}).".format(status)
+                    "Unexpected response from HWW stack during retry ({}).".format(repr(status))
                 )
         return payload
 
@@ -526,7 +551,7 @@ class BitBoxCommonAPI:
             self.version.major, self.version.minor, self.version.patch, build=self.version.build
         )
 
-        # raises exceptions if the library is out of date, does not check BitBoxBase
+        # raises exceptions if the library is out of date
         self._check_max_version()
 
         self._bitbox_protocol: BitBoxProtocol
@@ -624,11 +649,17 @@ class BitBoxCommonAPI:
             print(response)
         return response
 
-    def reboot(self) -> bool:
-        """TODO: Document"""
+    def reboot(
+        self, purpose: "system.RebootRequest.Purpose.V" = system.RebootRequest.Purpose.UPGRADE
+    ) -> bool:
+        """
+        Sends the reboot request. If the user confirms the request on the device, the device reboots
+        into the bootloader.
+        The purpose defines what confirmation message the user gets to see on the device.
+        """
         # pylint: disable=no-member
         request = hww.Request()
-        request.reboot.CopyFrom(system.RebootRequest())
+        request.reboot.CopyFrom(system.RebootRequest(purpose=purpose))
         try:
             self._msg_query(request)
         except OSError:
@@ -639,13 +670,11 @@ class BitBoxCommonAPI:
         return True
 
     @staticmethod
-    def get_info(
-        transport: TransportLayer
-    ) -> Tuple[str, Platform, Union[BitBox02Edition, BitBoxBaseEdition], bool]:
+    def get_info(transport: TransportLayer) -> Tuple[str, Platform, Union[BitBox02Edition], bool]:
         """
         Returns (version, platform, edition, unlocked).
         This is useful to get the version of the firmware when a usb descriptor is not available
-        (BitBoxBase, via BitBoxBridge, etc.).
+        (via BitBoxBridge, etc.).
         This call does not use a versioned BitBoxProtocol for communication, as the version is not
         available (this call is used to get the version), so it must work for all firmware versions.
         """
@@ -659,11 +688,11 @@ class BitBoxCommonAPI:
         platform = {0x00: Platform.BITBOX02}[platform_byte]
 
         edition_byte, response = response[0], response[1:]
-        edition: Union[BitBox02Edition, BitBoxBaseEdition]
+        edition: Union[BitBox02Edition]
         if platform == Platform.BITBOX02:
             edition = {0x00: BitBox02Edition.MULTI, 0x01: BitBox02Edition.BTCONLY}[edition_byte]
         else:
-            edition = {0x00: BitBoxBaseEdition.STANDARD}[edition_byte]
+            raise Exception("Unknown platform: {}".format(platform))
 
         unlocked_byte = response[0]
         unlocked = {0x00: False, 0x01: True}[unlocked_byte]
@@ -672,7 +701,7 @@ class BitBoxCommonAPI:
     def check_min_version(self) -> None:
         """
         Raises FirmwareVersionOutdatedException if the device has an older firmware version than
-        required and the minimum required version. A check for the BitBoxBase is not implemented.
+        required and the minimum required version.
         """
         if self.edition == BitBox02Edition.MULTI:
             if self.version < MIN_SUPPORTED_BITBOX02_MULTI_FIRMWARE_VERSION:
@@ -692,7 +721,6 @@ class BitBoxCommonAPI:
         """
         Raises LibraryVersionOutdatedException if the device has an firmware which is too new
         (major version increased).
-        A check for the BitBoxBase is not implemented.
         """
         if self.edition == BitBox02Edition.MULTI:
             if self.version >= MIN_UNSUPPORTED_BITBOX02_MULTI_FIRMWARE_VERSION:
@@ -700,6 +728,13 @@ class BitBoxCommonAPI:
         elif self.edition == BitBox02Edition.BTCONLY:
             if self.version >= MIN_UNSUPPORTED_BITBOX02_BTCONLY_FIRMWARE_VERSION:
                 raise LibraryVersionOutdatedException(self.version)
+
+    def _require_atleast(self, version: semver.VersionInfo) -> None:
+        """
+        Raises UnsupportedException if the current firmware version is not at least the required version.
+        """
+        if self.version < version:
+            raise UnsupportedException(version)
 
     def close(self) -> None:
         self._bitbox_protocol.close()

@@ -16,7 +16,7 @@
 from __future__ import print_function
 import sys
 
-__version__ = "2.0.3"
+__version__ = "6.0.0"
 
 if sys.version_info.major != 3 or sys.version_info.minor < 6:
     print(
@@ -41,16 +41,21 @@ except AttributeError:
 
 # pylint: disable=wrong-import-position
 from .bitbox02 import (
+    btc_sign_needs_prevtxs,
     Backup,
     BitBox02,
     BTCInputType,
     BTCOutputExternal,
     BTCOutputInternal,
     BTCOutputType,
+    BTCPrevTxInputType,
+    BTCPrevTxOutputType,
     DuplicateEntryException,
     hww,
     btc,
+    cardano,
     common,
     eth,
+    system,
 )
 from .bootloader import Bootloader

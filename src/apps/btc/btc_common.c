@@ -13,321 +13,72 @@
 // limitations under the License.
 
 #include <stdio.h>
+#include <stdlib.h>
 
 #include "btc_common.h"
 
 #include <apps/common/bip32.h>
 #include <hardfault.h>
 #include <keystore.h>
+#include <memory/memory.h>
 #include <rust/rust.h>
 #include <util.h>
 #include <wally_address.h>
 
-#define BTC_PURPOSE_P2WPKH_P2SH (49 + BIP32_INITIAL_HARDENED_CHILD)
-#define BTC_PURPOSE_P2WPKH (84 + BIP32_INITIAL_HARDENED_CHILD)
-#define BTC_PURPOSE_MULTISIG (48 + BIP32_INITIAL_HARDENED_CHILD)
-
-#define BIP44_ACCOUNT_MIN (BIP32_INITIAL_HARDENED_CHILD)
-#define BIP44_ACCOUNT_MAX (BIP32_INITIAL_HARDENED_CHILD + 99) // 100 accounts
-#define BIP44_ADDRESS_MAX (9999) // 10k addresses
-
 #define MULTISIG_P2WSH_MAX_SIGNERS 15
 
-static const uint8_t _xpub_version[4] = {0x04, 0x88, 0xb2, 0x1e};
-static const uint8_t _ypub_version[4] = {0x04, 0x9d, 0x7c, 0xb2};
-static const uint8_t _zpub_version[4] = {0x04, 0xb2, 0x47, 0x46};
-static const uint8_t _tpub_version[4] = {0x04, 0x35, 0x87, 0xcf};
-static const uint8_t _vpub_version[4] = {0x04, 0x5f, 0x1c, 0xf6};
-static const uint8_t _upub_version[4] = {0x04, 0x4a, 0x52, 0x62};
-static const uint8_t _capital_vpub_version[4] = {0x02, 0x57, 0x54, 0x83};
-static const uint8_t _capital_zpub_version[4] = {0x02, 0xaa, 0x7e, 0xd3};
-
-const char* btc_common_coin_name(BTCCoin coin)
-{
-    static const char* _coin_btc = "Bitcoin";
-    static const char* _coin_tbtc = "BTC Testnet";
-    static const char* _coin_ltc = "Litecoin";
-    static const char* _coin_tltc = "LTC Testnet";
-
-    switch (coin) {
-    case BTCCoin_BTC:
-        return _coin_btc;
-    case BTCCoin_TBTC:
-        return _coin_tbtc;
-    case BTCCoin_LTC:
-        return _coin_ltc;
-    case BTCCoin_TLTC:
-        return _coin_tltc;
-    default:
-        Abort("btc_common_coin_name");
-    }
-}
-
-// keypath_len is assumed to be greater or equal than 3.
-static bool _validate_keypath_account(const uint32_t* keypath, uint32_t expected_coin)
-{
-    uint32_t coin = keypath[1];
-    uint32_t account = keypath[2];
-    return coin == expected_coin && account >= BIP44_ACCOUNT_MIN && account <= BIP44_ACCOUNT_MAX;
-}
-
-static bool _validate_keypath_change_address(uint32_t change, uint32_t address)
-{
-    if (change > 1) {
-        return false;
-    }
-#if (BIP44_ADDRESS_MAX >= BIP32_INITIAL_HARDENED_CHILD)
-#error "possibly hardened address"
-#endif
-    return address <= BIP44_ADDRESS_MAX;
-}
-
-static bool _validate_keypath_address(
+bool btc_common_is_valid_keypath_account_simple(
+    BTCScriptConfig_SimpleType script_type,
     const uint32_t* keypath,
     const size_t keypath_len,
-    uint32_t expected_coin,
-    uint32_t expected_purpose)
+    const uint32_t expected_coin,
+    bool taproot_support)
 {
-    if (keypath_len != 5) {
-        return false;
-    }
-    uint32_t purpose = keypath[0];
-    if (purpose != expected_purpose) {
-        return false;
-    }
-    if (!_validate_keypath_account(keypath, expected_coin)) {
-        return false;
-    }
-    return _validate_keypath_change_address(keypath[3], keypath[4]);
-}
-
-// checks account level keypath derivation: m/48'/coin'/account'/2'
-static bool _is_valid_keypath_account_multisig_p2wsh(
-    const uint32_t* keypath,
-    const size_t keypath_len,
-    const uint32_t expected_coin)
-{
-    if (keypath_len != 4) {
-        return false;
-    }
-    uint32_t purpose = keypath[0];
-    if (purpose != BTC_PURPOSE_MULTISIG) {
-        return false;
-    }
-    if (!_validate_keypath_account(keypath, expected_coin)) {
-        return false;
-    }
-    uint32_t script_type = keypath[3];
-    // 2' for P2WSH.
-    if (script_type != 2 + BIP32_INITIAL_HARDENED_CHILD) {
-        return false;
-    }
-    return true;
-}
-
-bool btc_common_is_valid_keypath_xpub(
-    BTCPubRequest_XPubType xpub_type,
-    const uint32_t* keypath,
-    const size_t keypath_len,
-    const uint32_t expected_coin)
-{
-    switch (xpub_type) {
-    case BTCPubRequest_XPubType_TPUB:
-    case BTCPubRequest_XPubType_XPUB:
-    case BTCPubRequest_XPubType_YPUB:
-    case BTCPubRequest_XPubType_ZPUB:
-    case BTCPubRequest_XPubType_VPUB:
-    case BTCPubRequest_XPubType_UPUB:
-    case BTCPubRequest_XPubType_CAPITAL_VPUB:
-    case BTCPubRequest_XPubType_CAPITAL_ZPUB:
-        if (_is_valid_keypath_account_multisig_p2wsh(keypath, keypath_len, expected_coin)) {
-            return true;
-        }
-
-        if (keypath_len != 3) {
-            return false;
-        }
-        uint32_t purpose = keypath[0];
-        switch (purpose) {
-        case BTC_PURPOSE_P2WPKH_P2SH:
-        case BTC_PURPOSE_P2WPKH:
-            break;
-        default:
-            return false;
-        }
-        return _validate_keypath_account(keypath, expected_coin);
-    default:
-        return false;
-    }
+    return rust_bitcoin_keypath_validate_account_simple(
+        keypath, keypath_len, expected_coin, script_type, taproot_support);
 }
 
 bool btc_common_is_valid_keypath_address_simple(
     BTCScriptConfig_SimpleType script_type,
     const uint32_t* keypath,
     const size_t keypath_len,
-    const uint32_t expected_coin)
+    const uint32_t expected_coin,
+    bool taproot_support)
 {
-    switch (script_type) {
-    case BTCScriptConfig_SimpleType_P2WPKH_P2SH:
-        return _validate_keypath_address(
-            keypath, keypath_len, expected_coin, BTC_PURPOSE_P2WPKH_P2SH);
-    case BTCScriptConfig_SimpleType_P2WPKH:
-        return _validate_keypath_address(keypath, keypath_len, expected_coin, BTC_PURPOSE_P2WPKH);
-    default:
-        return false;
-    }
+    return rust_bitcoin_keypath_validate_address_simple(
+        keypath, keypath_len, expected_coin, script_type, taproot_support);
 }
 
-bool btc_common_is_valid_keypath_address_multisig_p2wsh(
+bool btc_common_is_valid_keypath_address_multisig(
+    BTCScriptConfig_Multisig_ScriptType script_type,
     const uint32_t* keypath,
     const size_t keypath_len,
     const uint32_t expected_coin)
 {
-    if (keypath_len != 6) {
-        return false;
-    }
-    if (!_is_valid_keypath_account_multisig_p2wsh(keypath, 4, expected_coin)) {
-        return false;
-    }
-    if (!_validate_keypath_change_address(keypath[4], keypath[5])) {
-        return false;
-    }
-    return true;
+    return rust_bitcoin_keypath_validate_address_multisig(
+        keypath, keypath_len, expected_coin, script_type);
 }
 
-bool btc_common_encode_xpub(
-    const struct ext_key* derived_xpub,
-    BTCPubRequest_XPubType xpub_type,
-    char* out,
-    size_t out_len)
-{
-    char* xpub_string = NULL;
-    uint8_t bytes[BIP32_SERIALIZED_LEN] = {0};
-    if (bip32_key_serialize(derived_xpub, BIP32_FLAG_KEY_PUBLIC, bytes, sizeof(bytes)) !=
-        WALLY_OK) {
-        return false;
-    }
-    const uint8_t* version;
-    switch (xpub_type) {
-    case BTCPubRequest_XPubType_TPUB:
-        version = _tpub_version;
-        break;
-    case BTCPubRequest_XPubType_VPUB:
-        version = _vpub_version;
-        break;
-    case BTCPubRequest_XPubType_UPUB:
-        version = _upub_version;
-        break;
-    case BTCPubRequest_XPubType_XPUB:
-        version = _xpub_version;
-        break;
-    case BTCPubRequest_XPubType_YPUB:
-        version = _ypub_version;
-        break;
-    case BTCPubRequest_XPubType_ZPUB:
-        version = _zpub_version;
-        break;
-    case BTCPubRequest_XPubType_CAPITAL_VPUB:
-        version = _capital_vpub_version;
-        break;
-    case BTCPubRequest_XPubType_CAPITAL_ZPUB:
-        version = _capital_zpub_version;
-        break;
-    default:
-        return false;
-    }
-
-    // Overwrite bip32 version (libwally doesn't give the option to provide a
-    // different one)
-    memcpy(bytes, version, 4);
-    int ret =
-        wally_base58_from_bytes(bytes, BIP32_SERIALIZED_LEN, BASE58_FLAG_CHECKSUM, &xpub_string);
-    util_zero(bytes, sizeof(bytes));
-    if (ret != WALLY_OK) {
-        return false;
-    }
-    int sprintf_result = snprintf(out, out_len, "%s", xpub_string);
-    wally_free_string(xpub_string);
-    return sprintf_result >= 0 && sprintf_result < (int)out_len;
-}
-
-/**
- * convert uint64_t to string. %llu / %lld not supported by our arm libc.
- * param[in] value value to format.
- * param[out] out 21 bytes of scratch space
- * pram[out_start] will be a pointer to inside out where the resulting string
- starts.
- */
-static void _sprint_uint64(uint64_t value, char* out, char** out_start)
-{
-    char* p = out + 20;
-    *p = '\0';
-    for (bool first = true; value || first; first = false) {
-        const uint32_t digit = value % 10;
-        const char c = (char)('0' + digit);
-        p--;
-        *p = c;
-        value = value / 10;
-    }
-    *out_start = p;
-}
-
-bool btc_common_format_amount(uint64_t satoshi, const char* unit, char* out, size_t out_len)
-{
-    if (unit == NULL || out == NULL || out_len < 31 + strlen(unit)) {
-        return false;
-    }
-    int64_t satoshi_in_btc = 100000000;
-    int64_t quotient = satoshi / satoshi_in_btc;
-    int64_t remainder = satoshi % satoshi_in_btc;
-    char quotient_str[21] = {0};
-    char* quotient_str_start = NULL;
-    _sprint_uint64(quotient, quotient_str, &quotient_str_start);
-    char remainder_str[21] = {0};
-    char* remainder_str_start = NULL;
-    _sprint_uint64(remainder, remainder_str, &remainder_str_start);
-    char amount_str[30] = {0};
-    int sprintf_result = snprintf(
-        amount_str,
-        sizeof(amount_str),
-        "%s.%.*s%s",
-        quotient_str_start,
-        // left pad 'remainder_str' up to 8 zeros
-        (int)(8 - strlen(remainder_str_start)),
-        "00000000",
-        remainder_str_start);
-    if (sprintf_result < 0 || sprintf_result >= (int)sizeof(amount_str)) {
-        return false;
-    }
-    // trim right zeroes
-    char* end = amount_str + strlen(amount_str) - 1;
-    while (end > amount_str && *end == '0') {
-        end--;
-    }
-    // trim potential right '.'
-    if (*end == '.') {
-        end--;
-    }
-    end[1] = '\0';
-    sprintf_result = snprintf(out, out_len, "%s %s", amount_str, unit);
-    if (sprintf_result < 0 || sprintf_result >= (int)out_len) {
-        return false;
-    }
-    return true;
-}
-
-bool btc_common_outputhash_from_pubkeyhash(
+bool btc_common_payload_at_keypath(
+    const uint32_t* keypath,
+    size_t keypath_len,
     BTCScriptConfig_SimpleType script_type,
-    const uint8_t* pubkey_hash,
-    uint8_t* output_hash,
-    size_t* output_hash_size)
+    uint8_t* output_payload,
+    size_t* output_payload_size)
 {
     switch (script_type) {
     case BTCScriptConfig_SimpleType_P2WPKH:
-        memcpy(output_hash, pubkey_hash, HASH160_LEN);
-        *output_hash_size = HASH160_LEN;
+        if (!keystore_secp256k1_pubkey_hash160(keypath, keypath_len, output_payload)) {
+            return false;
+        }
+        *output_payload_size = HASH160_LEN;
         break;
     case BTCScriptConfig_SimpleType_P2WPKH_P2SH: {
+        uint8_t pubkey_hash[HASH160_LEN];
+        UTIL_CLEANUP_20(pubkey_hash);
+        if (!keystore_secp256k1_pubkey_hash160(keypath, keypath_len, pubkey_hash)) {
+            return false;
+        }
         uint8_t script[WALLY_SCRIPTPUBKEY_P2WPKH_LEN] = {0};
         size_t written = 0;
         if (wally_witness_program_from_bytes(
@@ -337,12 +88,18 @@ bool btc_common_outputhash_from_pubkeyhash(
         if (written != WALLY_SCRIPTPUBKEY_P2WPKH_LEN) {
             return false;
         }
-        if (wally_hash160(script, sizeof(script), output_hash, HASH160_LEN) != WALLY_OK) {
+        if (wally_hash160(script, sizeof(script), output_payload, HASH160_LEN) != WALLY_OK) {
             return false;
         }
-        *output_hash_size = HASH160_LEN;
+        *output_payload_size = HASH160_LEN;
         break;
     }
+    case BTCScriptConfig_SimpleType_P2TR:
+        if (!keystore_secp256k1_schnorr_bip86_pubkey(keypath, keypath_len, output_payload)) {
+            return false;
+        }
+        *output_payload_size = 32;
+        break;
     default:
         return false;
     }
@@ -378,6 +135,20 @@ BTCOutputType btc_common_determine_output_type(BTCScriptConfig_SimpleType script
         return BTCOutputType_P2SH;
     case BTCScriptConfig_SimpleType_P2WPKH:
         return BTCOutputType_P2WPKH;
+    case BTCScriptConfig_SimpleType_P2TR:
+        return BTCOutputType_P2TR;
+    default:
+        return BTCOutputType_UNKNOWN;
+    }
+}
+
+BTCOutputType btc_common_determine_output_type_multisig(const BTCScriptConfig_Multisig* multisig)
+{
+    switch (multisig->script_type) {
+    case BTCScriptConfig_Multisig_ScriptType_P2WSH:
+        return BTCOutputType_P2WSH;
+    case BTCScriptConfig_Multisig_ScriptType_P2WSH_P2SH:
+        return BTCOutputType_P2SH;
     default:
         return BTCOutputType_UNKNOWN;
     }
@@ -405,35 +176,64 @@ static bool _encode_base58_address(uint8_t version, const uint8_t* hash, char* o
     return sprintf_result >= 0 && sprintf_result < (int)out_len;
 }
 
-bool btc_common_address_from_outputhash(
+bool btc_common_address_from_payload(
     const app_btc_coin_params_t* params,
     BTCOutputType output_type,
-    const uint8_t* hash,
-    size_t hash_size,
+    const uint8_t* payload,
+    size_t payload_size,
     char* out,
     size_t out_len)
 {
+    if (!params) {
+        return false;
+    }
     switch (output_type) {
     case BTCOutputType_P2PKH:
-        if (hash_size != HASH160_LEN) {
+        if (payload_size != HASH160_LEN) {
             return false;
         }
-        return _encode_base58_address(params->base58_version_p2pkh, hash, out, out_len);
+        return _encode_base58_address(params->base58_version_p2pkh, payload, out, out_len);
     case BTCOutputType_P2SH:
-        if (hash_size != HASH160_LEN) {
+        if (payload_size != HASH160_LEN) {
             return false;
         }
-        return _encode_base58_address(params->base58_version_p2sh, hash, out, out_len);
+        return _encode_base58_address(params->base58_version_p2sh, payload, out, out_len);
     case BTCOutputType_P2WPKH:
     case BTCOutputType_P2WSH: {
+        // Wally's bech32 encoder `wally_addr_segwit_from_bytes` unfortunately takes a pkScript and
+        // then extracts the witness program from it, so we first encode the witness program (in
+        // this case `payload`) and then `wally_addr_segwit_from_bytes` decodes it again. A direct
+        // bech32 encoder that simply took the witness program directly (in this case `payload`)
+        // would be better.
         uint8_t script[WALLY_SCRIPTPUBKEY_P2WSH_LEN] = {0};
         size_t written = 0;
         if (wally_witness_program_from_bytes(
-                hash, hash_size, 0, script, sizeof(script), &written) != WALLY_OK) {
+                payload, payload_size, 0, script, sizeof(script), &written) != WALLY_OK) {
             return false;
         }
         char* address_string = NULL;
         if (wally_addr_segwit_from_bytes(script, written, params->bech32_hrp, 0, &address_string) !=
+            WALLY_OK) {
+            return false;
+        }
+        int sprintf_result = snprintf(out, out_len, "%s", address_string);
+        wally_free_string(address_string);
+        return sprintf_result >= 0 && sprintf_result < (int)out_len;
+    }
+    case BTCOutputType_P2TR: {
+        // Wally's bech32 encoder `wally_addr_segwit_from_bytes` unfortunately takes a pkScript and
+        // then extracts the witness program from it, so we first encode the witness program (in
+        // this case `payload`) and then `wally_addr_segwit_from_bytes` decodes it again. A direct
+        // bech32 encoder that simply took the witness program directly (in this case `payload`)
+        // would be better.
+        uint8_t script[WALLY_SCRIPTPUBKEY_P2TR_LEN] = {0};
+        size_t len = sizeof(script);
+        if (!btc_common_pkscript_from_payload(
+                params, output_type, payload, payload_size, script, &len)) {
+            return false;
+        }
+        char* address_string = NULL;
+        if (wally_addr_segwit_from_bytes(script, len, params->bech32_hrp, 0, &address_string) !=
             WALLY_OK) {
             return false;
         }
@@ -447,34 +247,41 @@ bool btc_common_address_from_outputhash(
     return true;
 }
 
-bool btc_common_pkscript_from_outputhash(
+bool btc_common_pkscript_from_payload(
+    const app_btc_coin_params_t* params,
     BTCOutputType output_type,
-    const uint8_t* hash,
-    size_t hash_size,
+    const uint8_t* payload,
+    size_t payload_size,
     uint8_t* pk_script,
     size_t* pk_script_len)
 {
-    if (!hash || !pk_script || !pk_script_len) {
+    if (!params || !payload || !pk_script || !pk_script_len) {
         return false;
     }
     size_t len = *pk_script_len;
     switch (output_type) {
     case BTCOutputType_P2PKH:
-        if (hash_size != HASH160_LEN) {
+        if (payload_size != HASH160_LEN) {
             return false;
         }
         return wally_scriptpubkey_p2pkh_from_bytes(
-                   hash, hash_size, 0, pk_script, len, pk_script_len) == WALLY_OK;
+                   payload, payload_size, 0, pk_script, len, pk_script_len) == WALLY_OK;
     case BTCOutputType_P2SH:
-        if (hash_size != HASH160_LEN) {
+        if (payload_size != HASH160_LEN) {
             return false;
         }
         return wally_scriptpubkey_p2sh_from_bytes(
-                   hash, hash_size, 0, pk_script, len, pk_script_len) == WALLY_OK;
+                   payload, payload_size, 0, pk_script, len, pk_script_len) == WALLY_OK;
     case BTCOutputType_P2WPKH:
     case BTCOutputType_P2WSH:
         return wally_witness_program_from_bytes(
-                   hash, hash_size, 0, pk_script, len, pk_script_len) == WALLY_OK;
+                   payload, payload_size, 0, pk_script, len, pk_script_len) == WALLY_OK;
+    case BTCOutputType_P2TR:
+        if (!params->taproot_support || payload_size != 32) {
+            return false;
+        }
+        return wally_witness_program_from_bytes_and_version(
+                   payload, payload_size, 1, 0, pk_script, len, pk_script_len) == WALLY_OK;
     default:
         return false;
     }
@@ -527,11 +334,12 @@ bool btc_common_pkscript_from_multisig(
     return true;
 }
 
-bool btc_common_outputhash_from_multisig_p2wsh(
+bool btc_common_payload_from_multisig(
     const BTCScriptConfig_Multisig* multisig,
     uint32_t keypath_change,
     uint32_t keypath_address,
-    uint8_t* output_hash)
+    uint8_t* output_payload,
+    size_t* output_payload_size)
 {
     uint8_t script[700] = {0};
     size_t written = sizeof(script);
@@ -545,7 +353,34 @@ bool btc_common_outputhash_from_multisig_p2wsh(
     // See https://bitcoincore.org/en/segwit_wallet_dev/.
     // Note that the witness script has an additional varint prefix.
 
-    return wally_sha256(script, written, output_hash, SHA256_LEN) == WALLY_OK;
+    switch (multisig->script_type) {
+    case BTCScriptConfig_Multisig_ScriptType_P2WSH:
+        *output_payload_size = SHA256_LEN;
+        return wally_sha256(script, written, output_payload, SHA256_LEN) == WALLY_OK;
+    case BTCScriptConfig_Multisig_ScriptType_P2WSH_P2SH: {
+        // script_sha256 contains the hash of the multisig redeem script as used in a P2WSH output.
+        uint8_t script_sha256[SHA256_LEN] = {0};
+        if (wally_sha256(script, written, script_sha256, sizeof(script_sha256)) != WALLY_OK) {
+            return false;
+        }
+        // create the p2wsh output.
+        uint8_t p2wsh_pkscript[WALLY_SCRIPTPUBKEY_P2WSH_LEN] = {0};
+        if (wally_witness_program_from_bytes(
+                script_sha256,
+                sizeof(script_sha256),
+                0,
+                p2wsh_pkscript,
+                sizeof(p2wsh_pkscript),
+                &written) != WALLY_OK) {
+            return false;
+        }
+        // hash the output script according to p2sh.
+        *output_payload_size = HASH160_LEN;
+        return wally_hash160(p2wsh_pkscript, written, output_payload, HASH160_LEN) == WALLY_OK;
+    }
+    default:
+        return false;
+    };
 }
 
 USE_RESULT bool btc_common_multisig_is_valid(
@@ -563,7 +398,8 @@ USE_RESULT bool btc_common_multisig_is_valid(
     if (multisig->our_xpub_index >= multisig->xpubs_count) {
         return false;
     }
-    if (!_is_valid_keypath_account_multisig_p2wsh(keypath, keypath_len, expected_coin)) {
+    if (!rust_bitcoin_keypath_validate_account_multisig(
+            keypath, keypath_len, expected_coin, multisig->script_type)) {
         return false;
     }
 
@@ -600,9 +436,31 @@ USE_RESULT bool btc_common_multisig_is_valid(
     return true;
 }
 
-bool btc_common_multisig_hash(
+// serialized_out must be of size BIP32_SERIALIZED_LEN.
+static bool _serialize_xpub(const XPub* xpub, uint8_t* serialized_out)
+{
+    struct ext_key wally_xpub __attribute__((__cleanup__(keystore_zero_xkey))) = {0};
+    if (!apps_common_bip32_xpub_from_protobuf(xpub, &wally_xpub)) {
+        return false;
+    }
+    return bip32_key_serialize(
+               &wally_xpub, BIP32_FLAG_KEY_PUBLIC, serialized_out, BIP32_SERIALIZED_LEN) ==
+           WALLY_OK;
+}
+
+static int _xpubs_sort_comp(const void* elem1, const void* elem2)
+{
+    const uint8_t* xpub1 = (const uint8_t*)elem1;
+    const uint8_t* xpub2 = (const uint8_t*)elem2;
+
+    // Sort by xpub serialization, ignoring the version bytes.
+    return memcmp(xpub1 + 4, xpub2 + 4, BIP32_SERIALIZED_LEN - 4);
+}
+
+static bool _multisig_hash(
     BTCCoin coin,
     const BTCScriptConfig_Multisig* multisig,
+    bool sort_xpubs,
     const uint32_t* keypath,
     size_t keypath_len,
     uint8_t* hash_out)
@@ -630,8 +488,17 @@ bool btc_common_multisig_hash(
         rust_sha256_update(ctx, &byte, 1);
     }
     { // 2. script config type
-        // only one supported for now, op_checkmultisig-in-p2wsh.
-        uint8_t byte = 0x00;
+        uint8_t byte;
+        switch (multisig->script_type) {
+        case BTCScriptConfig_Multisig_ScriptType_P2WSH:
+            byte = 0x00;
+            break;
+        case BTCScriptConfig_Multisig_ScriptType_P2WSH_P2SH:
+            byte = 0x01;
+            break;
+        default:
+            return false;
+        }
         rust_sha256_update(ctx, &byte, 1);
     }
     { // 3. threshold
@@ -644,21 +511,25 @@ bool btc_common_multisig_hash(
         rust_sha256_update(ctx, &num, sizeof(num));
     }
     { // 5. xpubs
+        uint8_t xpubs_serialized[sizeof(multisig->xpubs) / sizeof(*multisig->xpubs)]
+                                [BIP32_SERIALIZED_LEN] = {0};
         for (size_t i = 0; i < multisig->xpubs_count; i++) {
-            uint8_t xpub_serialized[BIP32_SERIALIZED_LEN] = {0};
-            struct ext_key xpub __attribute__((__cleanup__(keystore_zero_xkey))) = {0};
-            if (!apps_common_bip32_xpub_from_protobuf(&multisig->xpubs[i], &xpub)) {
+            if (!_serialize_xpub(&multisig->xpubs[i], xpubs_serialized[i])) {
                 return false;
             }
-            if (bip32_key_serialize(
-                    &xpub, BIP32_FLAG_KEY_PUBLIC, xpub_serialized, sizeof(xpub_serialized)) !=
-                WALLY_OK) {
-                return false;
-            }
+        }
+        if (sort_xpubs) {
+            qsort(
+                xpubs_serialized,
+                multisig->xpubs_count,
+                sizeof(*xpubs_serialized),
+                _xpubs_sort_comp);
+        }
+        for (size_t i = 0; i < multisig->xpubs_count; i++) {
             // Drop the first xpub version, which are the 4 first bytes. They are determined by the
             // above `BIP32_FLAG_KEY_PUBLIC` flag and do not add anything, as the xpub version is
             // chosen ad-hoc depending on the context it is used in.
-            rust_sha256_update(ctx, xpub_serialized + 4, sizeof(xpub_serialized) - 4);
+            rust_sha256_update(ctx, xpubs_serialized[i] + 4, BIP32_SERIALIZED_LEN - 4);
         }
     }
     { // 6. keypath len
@@ -672,4 +543,48 @@ bool btc_common_multisig_hash(
     }
     rust_sha256_finish(&ctx, hash_out);
     return true;
+}
+
+bool btc_common_multisig_hash_unsorted(
+    BTCCoin coin,
+    const BTCScriptConfig_Multisig* multisig,
+    const uint32_t* keypath,
+    size_t keypath_len,
+    uint8_t* hash_out)
+{
+    return _multisig_hash(coin, multisig, false, keypath, keypath_len, hash_out);
+}
+
+bool btc_common_multisig_hash_sorted(
+    BTCCoin coin,
+    const BTCScriptConfig_Multisig* multisig,
+    const uint32_t* keypath,
+    size_t keypath_len,
+    uint8_t* hash_out)
+{
+    return _multisig_hash(coin, multisig, true, keypath, keypath_len, hash_out);
+}
+
+bool btc_common_multisig_name(
+    BTCCoin coin,
+    const BTCScriptConfig_Multisig* multisig,
+    const uint32_t* keypath,
+    size_t keypath_len,
+    char* name_out)
+{
+    uint8_t hash[SHA256_LEN] = {0};
+
+    // First try using sorted xpubs (the default registration since v9.3.0).
+    if (!btc_common_multisig_hash_sorted(coin, multisig, keypath, keypath_len, hash)) {
+        return false;
+    }
+    if (memory_multisig_get_by_hash(hash, name_out)) {
+        return true;
+    }
+
+    // If that did not exist, try with unsorted xpubs for backwards compatibility.
+    if (!btc_common_multisig_hash_unsorted(coin, multisig, keypath, keypath_len, hash)) {
+        return false;
+    }
+    return memory_multisig_get_by_hash(hash, name_out);
 }

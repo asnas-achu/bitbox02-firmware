@@ -12,13 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "flags.h"
 #include "hardfault.h"
-#include "memory/memory.h"
+#include "memory.h"
+#include "memory_shared.h"
 #include "random.h"
 #include "util.h"
 #include <rust/rust.h>
@@ -39,15 +41,11 @@
 
 // Everything defaults to 0xFF (erased state).
 
-#define CHUNK_SIZE (FLASH_ERASE_MIN_LEN) // 8kB; minimum erase granularity
 #if (FLASH_APPDATA_START % CHUNK_SIZE)
 #error "Chunk start not aligned with erase granularity"
 #endif
 #if (FLASH_APPDATA_LEN % CHUNK_SIZE)
 #error "Chunk end not aligned with erase granularity"
-#endif
-#if (FLASH_SHARED_DATA_LEN != CHUNK_SIZE)
-#error "Shared data chunk not correct length"
 #endif
 
 #pragma GCC diagnostic push
@@ -113,28 +111,6 @@ typedef union {
     } fields;
     uint8_t bytes[CHUNK_SIZE];
 } chunk_2_t;
-
-// CHUNK_SHARED: Shared data between the bootloader and firmware.
-//    auto_enter: if sectrue_u8, bootloader mode is entered on reboot
-//    upside_down: passes screen orientation to the bootloader
-//
-// ** DO NOT CHANGE MEMBER ORDER OR MEMORY LOCATION **
-//
-// Because the bootloader is fixed, changes may break the bootloader!
-//
-typedef union {
-    struct __attribute__((__packed__)) {
-        // Shared flags - do not change order!
-        uint8_t auto_enter;
-        uint8_t upside_down;
-        // Following are used by firmware only
-        uint8_t reserved[2];
-        uint8_t io_protection_key_split[32];
-        uint8_t authorization_key_split[32];
-        uint8_t encryption_key_split[32];
-    } fields;
-    uint8_t bytes[CHUNK_SIZE];
-} chunk_shared_t;
 #pragma GCC diagnostic pop
 
 #define BITMASK_SEEDED ((uint8_t)(1u << 0u))
@@ -152,11 +128,17 @@ static void _clean_chunk(uint8_t** chunk_bytes)
 
 // chunk must have size CHUNK_SIZE. if chunk is NULL, the chunk is erased,
 // i.e. filled with 0xFF.
-static bool _write_to_address(uint32_t addr, uint8_t* chunk)
+//
+// `offset` is a relative address (offset from where the memory starts at `base`) and starts at `0`.
+static bool _write_to_address(uint32_t base, uint32_t offset, uint8_t* chunk)
 {
 #ifdef TESTING
-    return memory_write_to_address_mock(addr, chunk);
+    return memory_write_to_address_mock(base, offset, chunk);
 #else
+    uint32_t addr = base + offset;
+    if (addr < base) {
+        Abort("uint32_t overflow");
+    }
     // Sanity check that the address is correctly aligned,
     // so the erase actually erases only one block.
     if (addr != (addr & ~(CHUNK_SIZE - 1))) {
@@ -205,8 +187,8 @@ static bool _write_chunk(uint32_t chunk_num, uint8_t* chunk)
 #ifdef TESTING
     return memory_write_chunk_mock(chunk_num, chunk);
 #else
-    uint32_t addr = FLASH_APPDATA_START + chunk_num * CHUNK_SIZE;
-    return _write_to_address(addr, chunk);
+    uint32_t offset = chunk_num * CHUNK_SIZE;
+    return _write_to_address(FLASH_APPDATA_START, offset, chunk);
 #endif
 }
 
@@ -221,16 +203,7 @@ static void _read_chunk(uint32_t chunk_num, uint8_t* chunk_out)
 #endif
 }
 
-static void _read_shared_bootdata(uint8_t* chunk_out)
-{
-#ifdef TESTING
-    memory_read_shared_bootdata_mock(chunk_out);
-#else
-    memcpy(chunk_out, (uint8_t*)(FLASH_SHARED_DATA_START), CHUNK_SIZE);
-#endif
-}
-
-memory_interface_functions_t* _interface_functions = NULL;
+static const memory_interface_functions_t* _interface_functions = NULL;
 
 /********* Exposed functions ****************/
 
@@ -282,7 +255,7 @@ void memory_get_seed_birthdate(uint32_t* timestamp_out)
     }
 }
 
-bool memory_setup(memory_interface_functions_t* ifs)
+bool memory_setup(const memory_interface_functions_t* ifs)
 {
     if (ifs == NULL) {
         return false;
@@ -303,7 +276,7 @@ bool memory_setup(memory_interface_functions_t* ifs)
 
     chunk_shared_t shared_chunk = {0};
     CLEANUP_CHUNK(shared_chunk);
-    _read_shared_bootdata(shared_chunk.bytes);
+    memory_read_shared_bootdata(&shared_chunk);
 
     // Sanity check: io/auth keys must not have been set before.
     uint8_t empty[32] = {0};
@@ -324,7 +297,7 @@ bool memory_setup(memory_interface_functions_t* ifs)
     _interface_functions->random_32_bytes(chunk.fields.encryption_key);
     _interface_functions->random_32_bytes(shared_chunk.fields.encryption_key_split);
 
-    if (!_write_to_address(FLASH_SHARED_DATA_START, shared_chunk.bytes)) {
+    if (!_write_to_address(FLASH_SHARED_DATA_START, 0, shared_chunk.bytes)) {
         return false;
     }
 
@@ -338,8 +311,8 @@ bool memory_cleanup_smarteeprom(void)
 {
     // Erase all SmartEEPROM data chunks.
     for (size_t i = 0; i < SMARTEEPROM_ALLOCATED_BLOCKS; ++i) {
-        uint32_t w_addr = FLASH_SMARTEEPROM_START + i * CHUNK_SIZE;
-        if (!_write_to_address(w_addr, NULL)) {
+        uint32_t w_offset = i * CHUNK_SIZE;
+        if (!_write_to_address(FLASH_SMARTEEPROM_START, w_offset, NULL)) {
             return false;
         }
     }
@@ -501,7 +474,7 @@ void memory_get_io_protection_key(uint8_t* key_out)
 
     chunk_shared_t shared_chunk = {0};
     CLEANUP_CHUNK(shared_chunk);
-    _read_shared_bootdata(shared_chunk.bytes);
+    memory_read_shared_bootdata(&shared_chunk);
 
     // check assumption
     if (sizeof(shared_chunk.fields.io_protection_key_split) !=
@@ -525,7 +498,7 @@ void memory_get_authorization_key(uint8_t* key_out)
 
     chunk_shared_t shared_chunk = {0};
     CLEANUP_CHUNK(shared_chunk);
-    _read_shared_bootdata(shared_chunk.bytes);
+    memory_read_shared_bootdata(&shared_chunk);
 
     // check assumption
     if (sizeof(shared_chunk.fields.authorization_key_split) !=
@@ -549,7 +522,7 @@ void memory_get_encryption_key(uint8_t* key_out)
 
     chunk_shared_t shared_chunk = {0};
     CLEANUP_CHUNK(shared_chunk);
-    _read_shared_bootdata(shared_chunk.bytes);
+    memory_read_shared_bootdata(&shared_chunk);
 
     // check assumption
     if (sizeof(shared_chunk.fields.encryption_key_split) != sizeof(chunk.fields.encryption_key)) {
@@ -561,7 +534,10 @@ void memory_get_encryption_key(uint8_t* key_out)
     }
 }
 
-bool memory_is_attestation_setup_done(void)
+/**
+ * @return true if the attestation setup has been completed.
+ */
+static bool _is_attestation_setup_done(void)
 {
     chunk_0_t chunk = {0};
     CLEANUP_CHUNK(chunk);
@@ -602,7 +578,7 @@ bool memory_get_attestation_pubkey_and_certificate(
     uint8_t* certificate_out,
     uint8_t* root_pubkey_identifier_out)
 {
-    if (!memory_is_attestation_setup_done()) {
+    if (!_is_attestation_setup_done()) {
         return false;
     }
     chunk_0_t chunk = {0};
@@ -634,12 +610,12 @@ bool memory_bootloader_set_flags(auto_enter_t auto_enter, upside_down_t upside_d
 {
     chunk_shared_t chunk = {0};
     CLEANUP_CHUNK(chunk);
-    _read_shared_bootdata(chunk.bytes);
+    memory_read_shared_bootdata(&chunk);
     chunk.fields.auto_enter = auto_enter.value;
     chunk.fields.upside_down = upside_down.value ? 1 : 0;
     // As this operation is quite important to succeed, we try it multiple times.
     for (int i = 0; i < 10; i++) {
-        if (_write_to_address(FLASH_SHARED_DATA_START, chunk.bytes)) {
+        if (_write_to_address(FLASH_SHARED_DATA_START, 0, chunk.bytes)) {
             return true;
         }
 #ifndef TESTING

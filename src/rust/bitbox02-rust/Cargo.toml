@@ -15,7 +15,7 @@
 [package]
 name = "bitbox02-rust"
 version = "0.1.0"
-authors = ["Shift Cryptosecurity AG <support@shiftcrypto.ch>"]
+authors = ["Shift Crypto AG <support@shiftcrypto.ch>"]
 edition = "2018"
 description = "BitBox02 functionality implemented in rust"
 license = "Apache-2.0"
@@ -27,11 +27,79 @@ doctest = false
 
 [dependencies]
 bitbox02 = {path = "../bitbox02"}
+util = {path = "../util"}
 binascii = { version = "0.1.4", default-features = false, features = ["encode"] }
 bitbox02-noise = {path = "../bitbox02-noise"}
+hex = { version = "0.4", default-features = false }
+sha2 = { version = "0.9.2", default-features = false }
+sha3 = { version = "0.9.1", default-features = false, optional = true }
+zeroize = "1.1.0"
+num-bigint = { version = "0.3.1", default-features = false, optional = true }
+bip32-ed25519 = { git = "https://github.com/digitalbitbox/rust-bip32-ed25519", tag = "v0.1.0", optional = true }
+bech32 = { version = "0.8.1", default-features = false, optional = true }
+blake2 = { version = "0.9.2", default-features = false, optional = true }
+minicbor = { version = "0.13.0", default-features = false, features = ["alloc"], optional = true }
+crc = { version = "2.1.0", optional = true }
+ed25519-dalek = { version = "1.0.1", default-features = false, features = ["u32_backend"], optional = true }
+digest = "0.9.0"
+lazy_static = { version = "1.4.0", optional = true }
 
 # For stack allocated strings
 [dependencies.arrayvec]
 version  = "0.5.1"
 # Disable the "std" feature
 default-features = false
+
+[dependencies.prost]
+# keep version in sync with tools/prost-build/Cargo.toml.
+version = "0.10.1"
+default-features = false
+features = ["prost-derive"]
+
+[features]
+ed25519 = [
+  # enable these dependencies
+  "bip32-ed25519",
+  "ed25519-dalek"
+]
+
+app-ethereum = [
+  # enable these dependencies
+  "sha3",
+  "num-bigint",
+  # enable this feature in the deps
+  "bitbox02/app-ethereum",
+]
+
+app-bitcoin = [
+  # enable this feature in the deps
+  "bitbox02/app-bitcoin",
+]
+app-litecoin = [
+  # enable this feature in the deps
+  "bitbox02/app-litecoin",
+]
+
+app-u2f = [
+  # enable this feature in the deps
+  "bitbox02/app-u2f",
+]
+
+app-cardano = [
+  # enable these deps
+  "bech32",
+  "blake2",
+  "minicbor",
+  "crc",
+
+  # enable these features
+  "ed25519"
+]
+
+testing = [
+  # enable these deps
+  "lazy_static",
+
+  # enable these features
+  "bitbox02/testing"
+]

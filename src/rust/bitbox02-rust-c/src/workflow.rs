@@ -20,8 +20,9 @@ extern crate alloc;
 
 use alloc::boxed::Box;
 use alloc::string::String;
-use bitbox02_rust::bb02_async::{spin, Task};
-use bitbox02_rust::workflow::confirm;
+use bitbox02_rust::bb02_async::{block_on, spin, Task};
+use bitbox02_rust::workflow::{confirm, status, trinary_input_string};
+use core::fmt::Write;
 use core::task::Poll;
 
 enum TaskState<'a, O> {
@@ -35,7 +36,7 @@ static mut UNLOCK_STATE: TaskState<'static, Result<(), ()>> = TaskState::Nothing
 static mut CONFIRM_TITLE: Option<String> = None;
 static mut CONFIRM_BODY: Option<String> = None;
 static mut CONFIRM_PARAMS: Option<confirm::Params> = None;
-static mut CONFIRM_STATE: TaskState<'static, bool> = TaskState::Nothing;
+static mut CONFIRM_STATE: TaskState<'static, Result<(), confirm::UserAbort>> = TaskState::Nothing;
 
 #[no_mangle]
 pub unsafe extern "C" fn rust_workflow_spawn_unlock() {
@@ -101,13 +102,13 @@ pub unsafe extern "C" fn rust_workflow_unlock_poll(result_out: &mut bool) -> boo
 /// Returns true if there was a result.
 #[no_mangle]
 pub unsafe extern "C" fn rust_workflow_confirm_poll(result_out: &mut bool) -> bool {
-    match CONFIRM_STATE {
+    match &CONFIRM_STATE {
         TaskState::ResultAvailable(result) => {
             CONFIRM_TITLE = None;
             CONFIRM_BODY = None;
             CONFIRM_PARAMS = None;
             CONFIRM_STATE = TaskState::Nothing;
-            *result_out = result;
+            *result_out = result.is_ok();
             true
         }
         _ => false,
@@ -122,4 +123,61 @@ pub unsafe extern "C" fn rust_workflow_abort_current() {
     CONFIRM_BODY = None;
     CONFIRM_PARAMS = None;
     CONFIRM_STATE = TaskState::Nothing;
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_workflow_status_blocking(
+    msg: crate::util::CStr,
+    status_success: bool,
+) {
+    block_on(status::status(msg.as_ref(), status_success))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_workflow_confirm_blocking(
+    params: &bitbox02::confirm_params_t,
+) -> bool {
+    let title = crate::util::rust_util_cstr(params.title);
+    let body = crate::util::rust_util_cstr(params.body);
+    if !params.font.is_null() {
+        panic!("Only default font supported");
+    }
+    let params = confirm::Params {
+        title: title.as_ref(),
+        title_autowrap: params.title_autowrap,
+        body: body.as_ref(),
+        font: confirm::Font::Default,
+        scrollable: params.scrollable,
+        longtouch: params.longtouch,
+        accept_only: params.accept_only,
+        accept_is_nextarrow: params.accept_is_nextarrow,
+        display_size: params.display_size as _,
+    };
+    block_on(confirm::confirm(&params)).is_ok()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rust_workflow_trinary_input_name(
+    mut name_out: crate::util::CStrMut,
+) -> bool {
+    let params = trinary_input_string::Params {
+        title: "Enter account name",
+        longtouch: true,
+        ..Default::default()
+    };
+    match block_on(trinary_input_string::enter(
+        &params,
+        trinary_input_string::CanCancel::Yes,
+        "",
+    )) {
+        Ok(name) => {
+            // We truncate the user input string to fit into the desired output buffer. This is not
+            // very nice, but it has to do until we have some sort of indication in the input
+            // component.
+            let truncated = bitbox02::util::truncate_str(name.as_str(), name_out.cap() - 1);
+            name_out.write_str(truncated).unwrap();
+            true
+        }
+        Err(_) => false,
+    }
 }

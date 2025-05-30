@@ -21,6 +21,17 @@
 #include <stddef.h>
 #include <stdint.h>
 
+typedef enum {
+    SC_ERR_ZONE_UNLOCKED_CONFIG = -1,
+    SC_ERR_ZONE_UNLOCKED_DATA = -2,
+    SC_ERR_CONFIG_MISMATCH = -3,
+    SC_ERR_SLOT_UNLOCKED_IO = -4,
+    SC_ERR_SLOT_UNLOCKED_AUTH = -5,
+    SC_ERR_SLOT_UNLOCKED_ENC = -6,
+    SC_ERR_IFS = -7,
+    SC_ERR_INVALID_ARGS = -8,
+} securechip_error_t;
+
 typedef struct {
     /**
      * @param[out] key_out must be of size 32
@@ -54,8 +65,10 @@ typedef enum {
  * communication interface/bridge to cryptoauthlib. On first call, the chip
  * is configured and locked.
  * @param[in] ifs Interface functions.
+ * @return values of `securechip_error_t` if negative, values of `ATCA_STATUS` if positive, 0 on
+ * success.
  */
-USE_RESULT bool securechip_setup(securechip_interface_functions_t* ifs);
+USE_RESULT int securechip_setup(const securechip_interface_functions_t* ifs);
 
 /**
  * Updates the two KDF keys (rollkey and kdf key). The previous keys are lost
@@ -75,9 +88,9 @@ USE_RESULT bool securechip_update_keys(void);
  * @param[in] len Must be <= 127.
  * @param[out] kdf_out Must have size 32. Result of the kdf will be stored here.
  * Cannot be the same as `msg`.
- * @return true on success.
+ * @return values of `securechip_error_t` if negative, values of `ATCA_STATUS` if positive, 0 on
  */
-USE_RESULT bool securechip_kdf(
+USE_RESULT int securechip_kdf(
     securechip_slot_t slot,
     const uint8_t* msg,
     size_t len,
@@ -146,5 +159,17 @@ USE_RESULT bool securechip_u2f_counter_set(uint32_t counter);
  */
 USE_RESULT bool securechip_u2f_counter_inc(uint32_t* counter);
 #endif
+
+typedef enum {
+    SECURECHIP_ATECC608A,
+    SECURECHIP_ATECC608B,
+} securechip_model_t;
+
+/**
+ * Output the securechip model.
+ * @param[out] model_out securechip model
+ * @return True if success
+ */
+USE_RESULT bool securechip_model(securechip_model_t* model_out);
 
 #endif

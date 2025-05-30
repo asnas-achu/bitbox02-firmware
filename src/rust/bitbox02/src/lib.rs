@@ -1,4 +1,5 @@
 // Copyright 2019 Shift Cryptosecurity AG
+// Copyright 2020 Shift Crypto AG
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -19,52 +20,52 @@
 #[macro_use]
 extern crate std;
 
+extern crate alloc;
+use alloc::string::String;
+
+#[cfg(feature = "testing")]
+#[macro_use]
+extern crate lazy_static;
+
+#[cfg(feature = "testing")]
+pub mod testing;
+
+#[cfg(any(feature = "app-bitcoin", feature = "app-litecoin"))]
+pub mod app_btc;
+#[cfg(feature = "testing")]
+#[cfg(any(feature = "app-bitcoin", feature = "app-litecoin"))]
+pub mod app_btc_sign_ui;
+#[cfg(feature = "app-ethereum")]
+pub mod app_eth;
+pub mod backup;
+pub mod base58;
 pub mod commander;
+pub mod input;
 pub mod keystore;
 pub mod memory;
-pub mod password;
 pub mod random;
+pub mod sd;
+pub mod secp256k1;
 pub mod securechip;
 pub mod ui;
 
 use core::time::Duration;
 
-// Reexport the protobuf types
-pub use bitbox02_sys::BitBoxBaseConfirmPairingRequest;
-pub use bitbox02_sys::BitBoxBaseDisplayStatusRequest;
-pub use bitbox02_sys::BitBoxBaseHeartbeatRequest;
-pub use bitbox02_sys::BitBoxBaseRequest;
-pub use bitbox02_sys::BitBoxBaseSetConfigRequest;
-
-// Reexport as u16 since this is the correct type (bindgen will generate them as u32)
-#[allow(non_upper_case_globals)]
-pub const BitBoxBaseSetConfigRequest_ip_tag: u16 =
-    bitbox02_sys::BitBoxBaseSetConfigRequest_ip_tag as u16;
-
-#[allow(non_upper_case_globals)]
-pub const BitBoxBaseRequest_heartbeat_tag: u16 =
-    bitbox02_sys::BitBoxBaseRequest_heartbeat_tag as u16;
-#[allow(non_upper_case_globals)]
-pub const BitBoxBaseRequest_confirm_pairing_tag: u16 =
-    bitbox02_sys::BitBoxBaseRequest_confirm_pairing_tag as u16;
-#[allow(non_upper_case_globals)]
-pub const BitBoxBaseRequest_display_status_tag: u16 =
-    bitbox02_sys::BitBoxBaseRequest_display_status_tag as u16;
-#[allow(non_upper_case_globals)]
-pub const BitBoxBaseRequest_set_config_tag: u16 =
-    bitbox02_sys::BitBoxBaseRequest_set_config_tag as u16;
+pub use bitbox02_sys::{
+    Request_btc_pub_tag, Request_btc_sign_init_tag, Request_btc_sign_input_tag,
+    Request_btc_sign_output_tag, Request_btc_tag, Request_cardano_tag, Request_check_backup_tag,
+    Request_check_sdcard_tag, Request_create_backup_tag, Request_device_info_tag,
+    Request_device_language_tag, Request_device_name_tag, Request_electrum_encryption_key_tag,
+    Request_eth_tag, Request_fingerprint_tag, Request_insert_remove_sdcard_tag,
+    Request_list_backups_tag, Request_perform_attestation_tag, Request_reboot_tag,
+    Request_reset_tag, Request_restore_backup_tag, Request_restore_from_mnemonic_tag,
+    Request_set_mnemonic_passphrase_enabled_tag, Request_set_password_tag,
+    Request_show_mnemonic_tag,
+};
 
 // Use this for functions exported to "C"
 #[allow(non_camel_case_types)]
 pub type commander_error_t = bitbox02_sys::commander_error_t;
-pub type CommanderError = bitbox02_sys::commander_error_t;
-
-pub const COMMANDER_ERR_USER_ABORT: bitbox02_sys::commander_error_t =
-    bitbox02_sys::commander_error_t_COMMANDER_ERR_USER_ABORT;
-pub const COMMANDER_ERR_GENERIC: bitbox02_sys::commander_error_t =
-    bitbox02_sys::commander_error_t_COMMANDER_ERR_GENERIC;
-pub const COMMANDER_OK: bitbox02_sys::commander_error_t =
-    bitbox02_sys::commander_error_t_COMMANDER_OK;
 
 pub use bitbox02_sys::font_monogram_5X9;
 
@@ -75,11 +76,13 @@ pub use bitbox02_sys::buffer_t;
 #[macro_use]
 pub mod util;
 
+// ug_put_string displays a debug message on the screen for 3 sec.
 pub fn ug_put_string(x: i16, y: i16, input: &str, inverted: bool) {
-    if let Ok(buf) = str_to_cstr!(input, 128) {
-        unsafe { bitbox02_sys::UG_PutString(x, y, buf.as_ptr() as *const _, inverted) }
-    } else {
-        screen_print_debug("string didn't fit", 3000);
+    match str_to_cstr!(input, 128) {
+        Ok(buf) => unsafe {
+            bitbox02_sys::UG_PutString(x, y, buf.as_ptr() as *const _, inverted);
+        },
+        Err(msg) => screen_print_debug(msg, 3000),
     }
 }
 
@@ -125,50 +128,13 @@ pub fn screen_print_debug(msg: &str, duration: i32) {
         Ok(cstr) => unsafe {
             bitbox02_sys::screen_print_debug(cstr.as_ptr() as *const _, duration)
         },
-        Err(cstr) => unsafe {
-            bitbox02_sys::screen_print_debug(cstr.as_ptr() as *const _, duration)
+        Err(errmsg) => unsafe {
+            bitbox02_sys::screen_print_debug(
+                str_to_cstr_force!(errmsg, 200).as_ptr() as *const _,
+                duration,
+            )
         },
     }
-}
-
-pub fn bitboxbase_watchdog_reset() {
-    unsafe { bitbox02_sys::bitboxbase_watchdog_reset() }
-}
-
-pub fn leds_turn_small_led(led: i32, enabled: bool) {
-    if led < 0 || led > 4 {
-        panic!("Invalid led");
-    }
-    unsafe { bitbox02_sys::leds_turn_small_led(led, enabled) }
-}
-
-pub enum Color {
-    White,
-    Red,
-    Green,
-    Blue,
-    Yellow,
-    Purple,
-    Cyan,
-}
-
-pub fn leds_turn_big_led(led: i32, color: Option<Color>) {
-    if led < 0 || led > 2 {
-        panic!("Invalid led");
-    }
-    let c = match color {
-        None => bitbox02_sys::led_color_t_LED_COLOR_NONE,
-        Some(c) => match c {
-            Color::White => bitbox02_sys::led_color_t_LED_COLOR_WHITE,
-            Color::Red => bitbox02_sys::led_color_t_LED_COLOR_RED,
-            Color::Green => bitbox02_sys::led_color_t_LED_COLOR_GREEN,
-            Color::Blue => bitbox02_sys::led_color_t_LED_COLOR_BLUE,
-            Color::Yellow => bitbox02_sys::led_color_t_LED_COLOR_YELLOW,
-            Color::Purple => bitbox02_sys::led_color_t_LED_COLOR_PURPLE,
-            Color::Cyan => bitbox02_sys::led_color_t_LED_COLOR_CYAN,
-        },
-    };
-    unsafe { bitbox02_sys::leds_turn_big_led(led, c) }
 }
 
 pub fn sha256(input: &[u8], output: &mut [u8]) -> Result<(), ()> {
@@ -187,6 +153,76 @@ pub fn sha256(input: &[u8], output: &mut [u8]) -> Result<(), ()> {
     }
 }
 
-pub fn bitboxbase_screensaver_reset() {
-    unsafe { bitbox02_sys::bitboxbase_screensaver_reset() }
+#[cfg(not(feature = "testing"))]
+pub fn reset(status: bool) {
+    unsafe { bitbox02_sys::reset_reset(status) }
+}
+
+#[cfg(feature = "testing")]
+pub fn reset(status: bool) {
+    let data = crate::testing::DATA.0.borrow();
+    data.reset.as_ref().unwrap()(status)
+}
+
+#[cfg(not(feature = "testing"))]
+pub fn sdcard_inserted() -> bool {
+    unsafe { bitbox02_sys::sd_card_inserted() }
+}
+
+#[cfg(feature = "testing")]
+pub fn sdcard_inserted() -> bool {
+    let data = crate::testing::DATA.0.borrow();
+    data.sdcard_inserted.unwrap()
+}
+
+#[cfg(not(feature = "testing"))]
+pub fn format_datetime(timestamp: u32, timezone_offset: i32, date_only: bool) -> String {
+    let mut out = [0u8; 100];
+    unsafe {
+        bitbox02_sys::util_format_datetime(
+            timestamp,
+            timezone_offset,
+            date_only,
+            out.as_mut_ptr(),
+            out.len() as _,
+        )
+    }
+    crate::util::str_from_null_terminated(&out[..])
+        .unwrap()
+        .into()
+}
+
+#[cfg(feature = "testing")]
+pub fn format_datetime(_timestamp: u32, _timezone_offset: i32, date_only: bool) -> String {
+    if date_only {
+        "<date>".into()
+    } else {
+        "<datetime>".into()
+    }
+}
+
+#[cfg(not(feature = "testing"))]
+pub fn version_short() -> &'static str {
+    let s = unsafe {
+        let ptr = bitbox02_sys::util_version_short();
+        let len = crate::util::strlen_ptr(ptr);
+        core::slice::from_raw_parts(ptr, len as _)
+    };
+    core::str::from_utf8(s).unwrap()
+}
+
+#[cfg(feature = "testing")]
+pub fn version_short() -> &'static str {
+    "9.2.0-testing"
+}
+
+#[cfg(not(feature = "testing"))]
+pub fn reboot() -> ! {
+    unsafe { bitbox02_sys::reboot() }
+    loop {}
+}
+
+#[cfg(feature = "testing")]
+pub fn reboot() -> ! {
+    panic!("reboot called")
 }

@@ -26,14 +26,8 @@ pub extern "C" fn rust_util_zero(mut dst: BytesMut) {
 }
 
 #[no_mangle]
-pub extern "C" fn rust_util_all_ascii_bytes(bytes: Bytes) -> bool {
-    util::ascii::all_ascii(bytes)
-}
-
-#[no_mangle]
-pub extern "C" fn rust_util_all_ascii(cstr: CStr) -> bool {
-    let s: &str = cstr.as_ref();
-    util::ascii::all_ascii(s)
+pub extern "C" fn rust_util_u64_be(v: u64, mut dst: BytesMut) {
+    dst.as_mut().copy_from_slice(&v.to_be_bytes())
 }
 
 #[no_mangle]
@@ -50,7 +44,12 @@ pub extern "C" fn rust_util_validate_name(cstr: CStr, max_len: size_t) -> bool {
 pub extern "C" fn rust_util_uint8_to_hex(buf: Bytes, mut out: CStrMut) {
     let min_len = buf.len * 2;
     out.write(min_len, |out| {
-        hex::encode_to_slice(&buf, out).unwrap();
+        // Avoid .unwrap() here until the following compiler regression is fixed:
+        // https://github.com/rust-lang/rust/issues/83925
+        match hex::encode_to_slice(&buf, out) {
+            Ok(()) => {}
+            Err(err) => panic!("{:?}", err),
+        }
     });
 }
 
@@ -70,10 +69,11 @@ impl AsRef<[u8]> for Bytes {
     /// Create a slice to a buffer. Only allowed for non-null pointers with length or null pointers
     /// with 0 length due to limitation in `core::slice`.
     fn as_ref(&self) -> &[u8] {
-        let mut buf = self.buf;
-        if self.len == 0 && self.buf.is_null() {
-            buf = core::ptr::NonNull::dangling().as_ptr();
-        }
+        let buf = if self.len == 0 && self.buf.is_null() {
+            core::ptr::NonNull::dangling().as_ptr()
+        } else {
+            self.buf
+        };
         assert!(!buf.is_null());
         unsafe { core::slice::from_raw_parts(buf, self.len) }
     }
@@ -83,10 +83,11 @@ impl AsRef<[u8]> for BytesMut {
     /// Create a slice to a buffer. Only allowed for non-null pointers with length or null pointers
     /// with 0 length due to limitation in `core::slice`.
     fn as_ref(&self) -> &[u8] {
-        let mut buf = self.buf;
-        if self.len == 0 && self.buf.is_null() {
-            buf = core::ptr::NonNull::dangling().as_ptr();
-        }
+        let buf = if self.len == 0 && self.buf.is_null() {
+            core::ptr::NonNull::dangling().as_ptr()
+        } else {
+            self.buf
+        };
         assert!(!buf.is_null());
         unsafe { core::slice::from_raw_parts(buf, self.len) }
     }
@@ -96,10 +97,11 @@ impl AsMut<[u8]> for BytesMut {
     /// Create a slice to a buffer. Only allowed for non-null pointers with length or null pointers
     /// with 0 length due to limitation in `core::slice`.
     fn as_mut(&mut self) -> &mut [u8] {
-        let mut buf = self.buf;
-        if self.len == 0 && self.buf.is_null() {
-            buf = core::ptr::NonNull::dangling().as_ptr();
-        }
+        let buf = if self.len == 0 && self.buf.is_null() {
+            core::ptr::NonNull::dangling().as_ptr()
+        } else {
+            self.buf
+        };
         assert!(!buf.is_null());
         unsafe { core::slice::from_raw_parts_mut(buf, self.len) }
     }
@@ -116,19 +118,20 @@ impl CStr {
     /// Create a CStr from a null-terminated string or null pointer. Unsafe because it will read
     /// until it finds a null character.
     pub unsafe fn new(buf: *const c_char) -> Self {
-        let mut buf = buf;
-        let mut len = 0;
         if buf.is_null() {
-            buf = core::ptr::NonNull::dangling().as_ptr();
-            len = 0;
+            CStr {
+                buf: core::ptr::NonNull::dangling().as_ptr(),
+                len: 0,
+            }
         } else {
+            let mut len = 0;
             let mut b = buf;
             while b.read() != 0 {
                 len += 1;
                 b = b.offset(1);
             }
+            CStr { buf, len }
         }
-        CStr { buf, len }
     }
 }
 
@@ -149,6 +152,10 @@ pub struct CStrMut {
 }
 
 impl CStrMut {
+    pub fn cap(&self) -> usize {
+        self.cap
+    }
+
     /// Create a new growable string with capacity `cap`. Only allowed for non-null pointers with
     /// length or null pointers with 0 length due to limitation in `core::slice`. Unsafe because it
     /// will read until it finds a null character.
@@ -185,7 +192,7 @@ impl CStrMut {
     /// then are available.
     pub fn write<F>(&mut self, req: usize, f: F)
     where
-        F: FnOnce(&mut [u8]) -> (),
+        F: FnOnce(&mut [u8]),
     {
         // Must be room for requested amount of bytes and null terminator.
         if self.cap - self.len < req + 1 {
@@ -199,7 +206,7 @@ impl CStrMut {
         if write_slice.iter().any(|&c| c == 0) {
             panic!("null terminated strings can't contain null");
         }
-        if let Err(_) = core::str::from_utf8(write_slice) {
+        if core::str::from_utf8(write_slice).is_err() {
             panic!("strings must be valid utf-8");
         }
         slice[req] = 0;
@@ -377,15 +384,6 @@ mod tests {
         let mut cstr_mut = unsafe { CStrMut::new(buf.as_mut_ptr(), buf.len()) };
         use std::fmt::Write;
         let _ = write!(&mut cstr_mut, "test foo ");
-    }
-
-    #[test]
-    fn test_all_ascii_bytes() {
-        let buf = b"foo";
-        assert!(rust_util_all_ascii_bytes(rust_util_bytes(
-            buf.as_ptr(),
-            buf.len()
-        )));
     }
 
     #[test]

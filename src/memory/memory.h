@@ -27,7 +27,7 @@
 #define MEMORY_MULTISIG_NAME_MAX_LEN (31)
 
 // How many multisig configurations (accounts) can be registered.
-#define MEMORY_MULTISIG_NUM_ENTRIES 10
+#define MEMORY_MULTISIG_NUM_ENTRIES 25
 
 typedef struct {
     void (*const random_32_bytes)(uint8_t* buf_out);
@@ -52,7 +52,7 @@ typedef enum {
  * @param[in] ifs Interface functions.
  * @return true on success, false on failure.
  */
-USE_RESULT bool memory_setup(memory_interface_functions_t* ifs);
+USE_RESULT bool memory_setup(const memory_interface_functions_t* ifs);
 USE_RESULT bool memory_reset_hww(void);
 
 /**
@@ -147,11 +147,6 @@ void memory_get_authorization_key(uint8_t* key_out);
 void memory_get_encryption_key(uint8_t* key_out);
 
 /**
- * @return true if the attestation setup has been completed.
- */
-USE_RESULT bool memory_is_attestation_setup_done(void);
-
-/**
  * Persists the given attestation device pubkey.
  * @param[in] attestation_device_pubkey P256 NIST ECC pubkey (X and Y coordinates).
  * @return false if there was a write error or if the attestation setup was
@@ -244,8 +239,8 @@ USE_RESULT memory_result_t memory_multisig_set_by_hash(const uint8_t* hash, cons
 /**
  * Retrieves the name of a previously stored multisig config identified by `hash`.
  * @param[in] hash hash identifying the multisig config.
- * @param[out] name_out will contain the name. Must have at least
- * `MEMORY_MULTISIG_NAME_MAX_LEN` bytes. Can be NULL.
+ * @param[out] name_out will contain the name. Must have at least `MEMORY_MULTISIG_NAME_MAX_LEN`
+ * bytes. Can be NULL.
  * @return true if the multisig config was found, false otherwise.
  */
 USE_RESULT bool memory_multisig_get_by_hash(const uint8_t* hash, char* name_out);

@@ -1,4 +1,4 @@
-<img src="./doc/BB02_logo_github.svg" width="345px"/>
+1@2<img src="./doc/BB02_logo_github.svg" width="345px"/>
 
 ![CI](https://github.com/BitBoxSwiss/bitbox02-firmware/workflows/ci/badge.svg?branch=master)
 
